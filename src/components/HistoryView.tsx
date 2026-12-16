@@ -16,12 +16,13 @@ import {
   Lock,
   PartyPopper,
   RotateCcw,
+  Trophy,
   UserMinus,
 } from 'lucide-react';
 import type { Player, RoomState, Transaction } from '../types/game';
 import { getPlayerColorStyle } from '../lib/colors';
 import { formatCurrency } from '../lib/format';
-import { computeRoomStats } from '../lib/stats';
+import { StatsPanels } from './StatsPanels';
 import './LedgerViews.css';
 
 export interface HistoryViewProps {
@@ -102,6 +103,16 @@ function describeCoreAction(tx: Transaction, players: Record<string, Player>): D
     case 'remove':
       return {
         title: `Banker removed ${fromName}`,
+        detail: null,
+      };
+    case 'end_game':
+      return {
+        title: `${fromName} ended the game`,
+        detail: note,
+      };
+    case 'reopen_game':
+      return {
+        title: `${fromName} reopened the game`,
         detail: null,
       };
     case 'undo':
@@ -202,6 +213,13 @@ function renderTransactionIcon(tx: Transaction, viewerId: string) {
           <UserMinus size={18} />
         </span>
       );
+    case 'end_game':
+      return (
+        <span className="history-icon history-icon--accent" aria-hidden="true">
+          <Trophy size={18} />
+        </span>
+      );
+    case 'reopen_game':
     case 'undo':
       return (
         <span className="history-icon" aria-hidden="true">
@@ -255,13 +273,10 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
     [transactions]
   );
 
-  const stats = useMemo(() => computeRoomStats(room, playerId), [room, playerId]);
-
-  const { currencySymbol, currencyLocale } = room.meta;
-  const fmt = (val: number) => formatCurrency(val, currencySymbol, currencyLocale);
-  const { personal, banker } = stats;
-  const netPrefix = personal.netFromStart > 0 ? '+' : '';
-  const netFormatted = `${netPrefix}${fmt(personal.netFromStart)}`;
+  const { currencySymbol, currencyLocale, startingCash } = room.meta;
+  const netFromStart = me ? me.balance - startingCash : 0;
+  const netFormatted = `${netFromStart > 0 ? '+' : ''}${formatCurrency(netFromStart, currencySymbol, currencyLocale)}`;
+  const showBankerSection = isBanker || room.meta.status === 'ended';
 
   return (
     <div className="stack-md">
@@ -274,14 +289,14 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
         >
           <span className="stats-toggle-title">
             <BarChart3 size={18} aria-hidden="true" />
-            <span>{isBanker ? 'Your stats & Bank economy' : 'Your stats'}</span>
+            <span>{showBankerSection ? 'Your stats & Bank economy' : 'Your stats'}</span>
           </span>
           <span className="stats-toggle-aside">
             <span
               className={
-                personal.netFromStart > 0
+                netFromStart > 0
                   ? 'pill pill-accent tabular-nums'
-                  : personal.netFromStart < 0
+                  : netFromStart < 0
                     ? 'pill pill-danger tabular-nums'
                     : 'pill tabular-nums'
               }
@@ -298,160 +313,12 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
 
         {statsOpen && (
           <div className="stats-body">
-            <div className="stats-grid">
-              <div className="stats-card">
-                <span className="stats-card-title">Cash flow</span>
-                <div className="stats-kv-list">
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">Earned</span>
-                    <span className="stats-kv-value stats-kv-value--in tabular-nums">
-                      +{fmt(personal.earned)}
-                    </span>
-                  </div>
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">Spent</span>
-                    <span className="stats-kv-value stats-kv-value--out tabular-nums">
-                      -{fmt(personal.spent)}
-                    </span>
-                  </div>
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">Net vs start</span>
-                    <span
-                      className={[
-                        'stats-kv-value',
-                        'tabular-nums',
-                        personal.netFromStart > 0
-                          ? 'stats-kv-value--in'
-                          : personal.netFromStart < 0
-                            ? 'stats-kv-value--out'
-                            : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                    >
-                      {netFormatted}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="stats-card">
-                <span className="stats-card-title">Pass Start</span>
-                <div className="stats-kv-list">
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">Laps completed</span>
-                    <span className="stats-kv-value tabular-nums">{personal.passStartLaps}</span>
-                  </div>
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">Salary earned</span>
-                    <span className="stats-kv-value stats-kv-value--in tabular-nums">
-                      {fmt(personal.passStartEarned)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="stats-card">
-                <span className="stats-card-title">Rivals</span>
-                <div className="stats-kv-list">
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">Paid you most</span>
-                    <span className="stats-kv-value tabular-nums">
-                      {personal.paidMeMost
-                        ? `${personal.paidMeMost.name} (${fmt(personal.paidMeMost.amount)})`
-                        : '—'}
-                    </span>
-                  </div>
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">You paid most</span>
-                    <span className="stats-kv-value tabular-nums">
-                      {personal.iPaidMost
-                        ? `${personal.iPaidMost.name} (${fmt(personal.iPaidMost.amount)})`
-                        : '—'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="stats-card">
-                <span className="stats-card-title">Board events</span>
-                <div className="stats-kv-list">
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">Club paid</span>
-                    <span className="stats-kv-value tabular-nums">{fmt(personal.clubPaid)}</span>
-                  </div>
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">Rest House</span>
-                    <span className="stats-kv-value stats-kv-value--in tabular-nums">
-                      +{fmt(personal.restHouseCollected)}
-                    </span>
-                  </div>
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">Jail fines</span>
-                    <span className="stats-kv-value tabular-nums">{fmt(personal.jailPaid)}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="stats-card stats-card--wide">
-                <span className="stats-card-title">Mortgages</span>
-                <div className="stats-kv-list">
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">
-                      Active debt ({personal.activeMortgageCount}{' '}
-                      {personal.activeMortgageCount === 1 ? 'property' : 'properties'})
-                    </span>
-                    <span className="stats-kv-value tabular-nums">
-                      {fmt(personal.activeMortgagePayoff)}
-                    </span>
-                  </div>
-                  <div className="stats-kv-row">
-                    <span className="stats-kv-label">Interest paid</span>
-                    <span className="stats-kv-value tabular-nums">
-                      {fmt(personal.mortgageInterestPaid)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {isBanker && (
-                <div className="stats-card stats-card--wide" aria-label="Banker economy split">
-                  <span className="stats-card-title">Banker economy split</span>
-                  <div className="economy-bar" aria-hidden="true">
-                    <div
-                      className="economy-bar-bank"
-                      style={{ width: `${banker.bankSharePct}%` }}
-                    />
-                    <div
-                      className="economy-bar-players"
-                      style={{ width: `${banker.playersSharePct}%` }}
-                    />
-                  </div>
-                  <div className="stats-kv-list">
-                    <div className="stats-kv-row">
-                      <span className="stats-kv-label">Bank vault left ({banker.bankSharePct}%)</span>
-                      <span className="stats-kv-value tabular-nums">{fmt(banker.bankBalance)}</span>
-                    </div>
-                    <div className="stats-kv-row">
-                      <span className="stats-kv-label">
-                        Players&apos; cash ({banker.playersSharePct}%)
-                      </span>
-                      <span className="stats-kv-value tabular-nums">
-                        {fmt(banker.playersCashTotal)}
-                      </span>
-                    </div>
-                    <div className="stats-kv-row">
-                      <span className="stats-kv-label">
-                        Active mortgage debt ({banker.activeMortgageCount})
-                      </span>
-                      <span className="stats-kv-value tabular-nums">
-                        {fmt(banker.activeMortgagePayoff)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+            <StatsPanels
+              room={room}
+              targetPlayerId={playerId}
+              viewerId={playerId}
+              showBankerEconomy={isBanker || room.meta.status === 'ended'}
+            />
           </div>
         )}
       </section>

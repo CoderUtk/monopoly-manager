@@ -216,6 +216,12 @@ function assertBankHasFunds(room: RoomState, amount: number): void {
 }
 
 function requireActiveGame(room: RoomState): void {
+  if (room.meta.status === 'ended') {
+    throw new LedgerError(
+      'GAME_ENDED',
+      'This game has already ended. Ask the Banker to reopen it to make changes.'
+    );
+  }
   if (room.meta.status !== 'active') {
     throw new LedgerError('GAME_NOT_STARTED', 'Choose a Banker and start the game first.');
   }
@@ -308,6 +314,7 @@ export function createInitialRoom(input: CreateRoomInput): RoomState {
       clubAmount,
       restHouseAmount,
       jailAmount,
+      includeAssetValues: Boolean(input.includeAssetValues),
     },
     players: {
       [creatorId]: {
@@ -1185,6 +1192,108 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
         undone: true,
       },
       [undoTx.id]: undoTx,
+    },
+  };
+}
+
+export interface EndGameAssetInput {
+  properties: number;
+  buildings: number;
+}
+
+/**
+ * Banker ends the active game, locking the ledger and optionally saving final property & building values.
+ */
+export function endGame(
+  room: RoomState,
+  input: { actorId: string; assetValues?: Record<string, EndGameAssetInput> }
+): RoomState {
+  requireActiveGame(room);
+  requireBanker(room, input.actorId);
+
+  const players = getPlayersMap(room);
+  const now = nextTimestamp(room);
+  const includeAssetValues = Boolean(room.meta.includeAssetValues);
+  const nextPlayers: Record<string, Player> = { ...players };
+
+  if (includeAssetValues) {
+    for (const [pid, player] of Object.entries(players)) {
+      if (player.status !== 'active') {
+        continue;
+      }
+      const entry = input.assetValues?.[pid];
+      const properties = assertNonNegativeInteger(
+        entry?.properties ?? 0,
+        'INVALID_ASSET_VALUE',
+        `${player.name} properties value`
+      );
+      const buildings = assertNonNegativeInteger(
+        entry?.buildings ?? 0,
+        'INVALID_ASSET_VALUE',
+        `${player.name} houses/hotels value`
+      );
+      nextPlayers[pid] = {
+        ...player,
+        finalPropertyValue: properties,
+        finalBuildingValue: buildings,
+      };
+    }
+  }
+
+  const endTx = createTransactionRecord({
+    type: 'end_game',
+    fromId: input.actorId,
+    toId: 'BANK',
+    amount: 0,
+    actorId: input.actorId,
+    createdAt: now,
+    note: includeAssetValues ? 'Final property & building values recorded' : undefined,
+  });
+
+  return {
+    ...room,
+    meta: {
+      ...room.meta,
+      status: 'ended',
+      endedAt: now,
+    },
+    players: nextPlayers,
+    transactions: {
+      ...getTransactionsMap(room),
+      [endTx.id]: endTx,
+    },
+  };
+}
+
+/**
+ * Banker reopens an ended game so play can resume or final asset counts can be corrected.
+ */
+export function reopenGame(room: RoomState, input: { actorId: string }): RoomState {
+  if (room.meta.status !== 'ended') {
+    throw new LedgerError('GAME_NOT_ENDED', 'Only an ended game can be reopened.');
+  }
+  requireBanker(room, input.actorId);
+
+  const now = nextTimestamp(room);
+  const { endedAt: _endedAt, ...restMeta } = room.meta;
+  const reopenTx = createTransactionRecord({
+    type: 'reopen_game',
+    fromId: input.actorId,
+    toId: 'BANK',
+    amount: 0,
+    actorId: input.actorId,
+    createdAt: now,
+  });
+
+  return {
+    ...room,
+    meta: {
+      ...restMeta,
+      status: 'active',
+    },
+    transactions: {
+      ...getTransactionsMap(room),
+      [reopenTx.id]: reopenTx,
     },
   };
 }

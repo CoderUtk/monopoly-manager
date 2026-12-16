@@ -4,13 +4,15 @@ import {
   applyPayment,
   clearMortgage,
   createInitialRoom,
+  endGame,
   issueMortgage,
   joinOrReclaimPlayer,
+  markPlayerExit,
   selectLobbyBanker,
   startGame,
   undoLastTransaction,
 } from './ledger';
-import { computeRoomStats } from './stats';
+import { computeFinalStandings, computeRoomStats } from './stats';
 
 function setupStartedRoom() {
   let room = createInitialRoom({
@@ -124,5 +126,61 @@ describe('computeRoomStats', () => {
     expect(banker.playersCashTotal).toBe(
       room.players['p-1'].balance + room.players['p-2'].balance + room.players['p-3'].balance
     );
+  });
+
+  it('computes final standings ranking net worth with mortgages and optional property/building values', () => {
+    let room = createInitialRoom({
+      creatorId: 'p-1',
+      creatorName: 'Aarav',
+      currencySymbol: '₹',
+      startingCash: 15000,
+      bankStartingCash: 100000,
+      negativeLimit: 5000,
+      passStartAmount: 2000,
+      mortgageInterestPct: 10,
+      includeAssetValues: true,
+    });
+    room = joinOrReclaimPlayer(room, { playerId: 'p-2', name: 'Rohan' }).room;
+    room = joinOrReclaimPlayer(room, { playerId: 'p-3', name: 'Priya' }).room;
+    room = selectLobbyBanker(room, { bankerId: 'p-1', actorId: 'p-1' });
+    room = startGame(room, { actorId: 'p-1' });
+
+    // Rohan has more cash (15000 + 2000 mortgage = 17000, payoff 2200) -> net cash 14800
+    room = issueMortgage(room, {
+      playerId: 'p-2',
+      propertyName: 'Goa',
+      principal: 2000,
+      actorId: 'p-1',
+    });
+    // Priya bankrupts out
+    room = markPlayerExit(room, {
+      targetPlayerId: 'p-3',
+      status: 'bankrupt',
+      actorId: 'p-1',
+    });
+
+    // Aarav ends with lower cash (15000) but higher properties + houses/hotels (10000)
+    room = endGame(room, {
+      actorId: 'p-1',
+      assetValues: {
+        'p-1': { properties: 6000, buildings: 4000 },
+        'p-2': { properties: 3000, buildings: 500 },
+      },
+    });
+
+    const standings = computeFinalStandings(room);
+    expect(standings).toHaveLength(3);
+    expect(standings[0].player.id).toBe('p-1');
+    expect(standings[0].rank).toBe(1);
+    expect(standings[0].netWorth).toBe(25000);
+
+    expect(standings[1].player.id).toBe('p-2');
+    expect(standings[1].rank).toBe(2);
+    expect(standings[1].activeMortgagePayoff).toBe(2200);
+    expect(standings[1].netWorth).toBe(17000 - 2200 + 3000 + 500);
+
+    expect(standings[2].player.id).toBe('p-3');
+    expect(standings[2].player.status).toBe('bankrupt');
+    expect(standings[2].rank).toBe(3);
   });
 });

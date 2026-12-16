@@ -16,6 +16,8 @@ import {
   reassignBanker,
   getLatestUndoableTransaction,
   undoLastTransaction,
+  endGame,
+  reopenGame,
 } from './ledger';
 import type { RoomState } from '../types/game';
 
@@ -814,5 +816,72 @@ describe('player colors, renamePlayer, and Club/Rest House/Jail board shortcuts'
     const undoneJail = undoLastTransaction(afterJail, { actorId: 'p-creator' });
     expect(undoneJail.players['p-priya'].balance).toBe(15000);
     expect(undoneJail.meta.bankBalance).toBe(100000);
+  });
+
+  it('allows only Banker to end and reopen game, locking ledger while ended', () => {
+    const room = makeRoomWithPlayers('p-creator');
+
+    expect(() => endGame(room, { actorId: 'p-raj' })).toThrow(LedgerError);
+
+    const ended = endGame(room, { actorId: 'p-creator' });
+    expect(ended.meta.status).toBe('ended');
+    expect(typeof ended.meta.endedAt).toBe('number');
+
+    expect(() =>
+      applyPayment(ended, { fromId: 'p-creator', toId: 'p-raj', amount: 100, actorId: 'p-creator' })
+    ).toThrow(LedgerError);
+
+    expect(() => reopenGame(ended, { actorId: 'p-raj' })).toThrow(LedgerError);
+
+    const reopened = reopenGame(ended, { actorId: 'p-creator' });
+    expect(reopened.meta.status).toBe('active');
+    expect(reopened.meta.endedAt).toBeUndefined();
+
+    const paidAfterReopen = applyPayment(reopened, {
+      fromId: 'p-creator',
+      toId: 'p-raj',
+      amount: 100,
+      actorId: 'p-creator',
+    });
+    expect(paidAfterReopen.players['p-raj'].balance).toBe(15100);
+  });
+
+  it('records optional final property and house/hotel values when enabled at creation', () => {
+    let room = createInitialRoom({
+      creatorId: 'p-creator',
+      creatorName: 'Aarav',
+      currencySymbol: '₹',
+      startingCash: 15000,
+      bankStartingCash: 100000,
+      negativeLimit: 5000,
+      passStartAmount: 2000,
+      mortgageInterestPct: 10,
+      includeAssetValues: true,
+    });
+    room = joinOrReclaimPlayer(room, { playerId: 'p-raj', name: 'Raj' }).room;
+    room = selectLobbyBanker(room, { bankerId: 'p-creator', actorId: 'p-creator' });
+    room = startGame(room, { actorId: 'p-creator' });
+
+    expect(() =>
+      endGame(room, {
+        actorId: 'p-creator',
+        assetValues: {
+          'p-creator': { properties: -50, buildings: 0 },
+        },
+      })
+    ).toThrow(LedgerError);
+
+    const ended = endGame(room, {
+      actorId: 'p-creator',
+      assetValues: {
+        'p-creator': { properties: 8500, buildings: 4000 },
+        'p-raj': { properties: 6000, buildings: 1500 },
+      },
+    });
+    expect(ended.meta.includeAssetValues).toBe(true);
+    expect(ended.players['p-creator'].finalPropertyValue).toBe(8500);
+    expect(ended.players['p-creator'].finalBuildingValue).toBe(4000);
+    expect(ended.players['p-raj'].finalPropertyValue).toBe(6000);
+    expect(ended.players['p-raj'].finalBuildingValue).toBe(1500);
   });
 });

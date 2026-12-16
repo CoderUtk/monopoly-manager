@@ -42,15 +42,19 @@ function normalizeRoomState(raw: unknown): RoomState | null {
     return null;
   }
 
+  const { endedAt, ...restMeta } = candidate.meta;
+
   return {
     meta: {
-      ...candidate.meta,
+      ...restMeta,
       status: candidate.meta.status ?? 'active',
       bankStartingCash: candidate.meta.bankStartingCash ?? 0,
       bankBalance: candidate.meta.bankBalance ?? 0,
       clubAmount: candidate.meta.clubAmount ?? DEFAULT_CLUB_AMOUNT,
       restHouseAmount: candidate.meta.restHouseAmount ?? DEFAULT_REST_HOUSE_AMOUNT,
       jailAmount: candidate.meta.jailAmount ?? DEFAULT_JAIL_AMOUNT,
+      includeAssetValues: Boolean(candidate.meta.includeAssetValues),
+      ...(typeof endedAt === 'number' && Number.isFinite(endedAt) ? { endedAt } : {}),
     },
     players: normalizeRecordMap(candidate.players),
     mortgages: normalizeRecordMap(candidate.mortgages),

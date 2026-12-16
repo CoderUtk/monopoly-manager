@@ -1,5 +1,5 @@
 export type PlayerStatus = 'active' | 'bankrupt' | 'removed';
-export type RoomStatus = 'lobby' | 'active';
+export type RoomStatus = 'lobby' | 'active' | 'ended';
 
 export type PlayerColorId =
   | 'red'
@@ -22,7 +22,9 @@ export type TransactionType =
   | 'jail'
   | 'bankrupt'
   | 'remove'
-  | 'undo';
+  | 'undo'
+  | 'end_game'
+  | 'reopen_game';
 
 export interface RoomMeta {
   code: string;
@@ -30,6 +32,8 @@ export interface RoomMeta {
   creatorId: string;
   bankerId: string;
   status: RoomStatus;
+  endedAt?: number;
+  includeAssetValues?: boolean;
   currencySymbol: string;
   currencyLocale: string;
   startingCash: number;
@@ -50,6 +54,8 @@ export interface Player {
   balance: number;
   status: PlayerStatus;
   joinedAt: number;
+  finalPropertyValue?: number;
+  finalBuildingValue?: number;
 }
 
 export interface Mortgage {
@@ -104,6 +110,7 @@ export interface CreateRoomInput {
   clubAmount?: number;
   restHouseAmount?: number;
   jailAmount?: number;
+  includeAssetValues?: boolean;
   code?: string;
   creatorId?: string;
 }

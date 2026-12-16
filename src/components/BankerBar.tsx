@@ -7,17 +7,20 @@ import {
   Landmark,
   RotateCcw,
   ShieldCheck,
+  Trophy,
   UserCog,
   UserMinus,
 } from 'lucide-react';
 import type { Player, RoomState, Transaction } from '../types/game';
 import {
   applyPayment,
+  endGame,
   getLatestUndoableTransaction,
   markPlayerExit,
   reassignBanker,
   renamePlayer,
   undoLastTransaction,
+  type EndGameAssetInput,
 } from '../lib/ledger';
 import { formatCurrency } from '../lib/format';
 import { runRoomMutation } from '../lib/roomStore';
@@ -31,7 +34,24 @@ export interface BankerBarProps {
   onError?: (message: string) => void;
 }
 
-type BusyAction = 'pass_start' | 'undo' | 'reassign' | 'rename' | 'exit' | 'claim' | null;
+type BusyAction = 'pass_start' | 'undo' | 'reassign' | 'rename' | 'exit' | 'claim' | 'end_game' | null;
+
+interface AssetFieldValues {
+  properties: string;
+  buildings: string;
+}
+
+function parseWholeOrEmpty(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return 0;
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
 
 interface PendingExitConfirm {
   playerId: string;
@@ -86,6 +106,8 @@ export function BankerBar({
   const [manageTargetId, setManageTargetId] = useState<string>('');
   const [renameInput, setRenameInput] = useState<string>('');
   const [manageOpen, setManageOpen] = useState<boolean>(false);
+  const [endGameOpen, setEndGameOpen] = useState<boolean>(false);
+  const [assetInputs, setAssetInputs] = useState<Record<string, AssetFieldValues>>({});
   const [pendingExit, setPendingExit] = useState<PendingExitConfirm | null>(null);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const [error, setError] = useState<string | null>(null);
@@ -161,7 +183,46 @@ export function BankerBar({
 
     if (action === 'exit') {
       setPendingExit(null);
+    } else if (action === 'end_game') {
+      setEndGameOpen(false);
     }
+  }
+
+  function handleToggleEndGame() {
+    setError(null);
+    if (!endGameOpen) {
+      const nextInputs: Record<string, AssetFieldValues> = {};
+      for (const player of activePlayers) {
+        nextInputs[player.id] = {
+          properties: String(player.finalPropertyValue ?? 0),
+          buildings: String(player.finalBuildingValue ?? 0),
+        };
+      }
+      setAssetInputs(nextInputs);
+    }
+    setEndGameOpen((prev) => !prev);
+  }
+
+  function handleConfirmEndGame() {
+    let assetValues: Record<string, EndGameAssetInput> | undefined;
+    if (room.meta.includeAssetValues) {
+      assetValues = {};
+      for (const player of activePlayers) {
+        const raw = assetInputs[player.id] ?? { properties: '0', buildings: '0' };
+        const properties = parseWholeOrEmpty(raw.properties);
+        const buildings = parseWholeOrEmpty(raw.buildings);
+        if (properties === null || buildings === null) {
+          reportError(
+            `${player.name}'s property and house/hotel values must be whole numbers of 0 or more.`
+          );
+          return;
+        }
+        assetValues[player.id] = { properties, buildings };
+      }
+    }
+    void runBankerMutation('end_game', (latestRoom) =>
+      endGame(latestRoom, { actorId: me.id, assetValues })
+    );
   }
 
   if (!isBanker && !needsEmergencyClaim) {
@@ -560,6 +621,139 @@ export function BankerBar({
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="table-divider stack-sm">
+        {!endGameOpen ? (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busyAction !== null}
+            onClick={handleToggleEndGame}
+          >
+            <Trophy size={18} aria-hidden="true" />
+            <span>End game</span>
+          </button>
+        ) : (
+          <div className="stack-md" role="region" aria-label="Confirm end game">
+            <div className="stack-xs">
+              <div className="row">
+                <Trophy size={18} aria-hidden="true" />
+                <h3>End game &amp; calculate winner</h3>
+              </div>
+              <p className="text-sm text-muted">
+                {room.meta.includeAssetValues
+                  ? 'Enter each player’s unmortgaged property and house/hotel values, then confirm. You can reopen the game anytime if needed.'
+                  : 'Lock all balances and show final standings and stats for everyone. You can reopen the game later if needed.'}
+              </p>
+            </div>
+
+            {room.meta.includeAssetValues && (
+              <div className="stack-sm">
+                {activePlayers.map((player) => {
+                  const vals = assetInputs[player.id] ?? { properties: '0', buildings: '0' };
+                  return (
+                    <div key={player.id} className="endgame-asset-card stack-xs">
+                      <div className="row-between">
+                        <span className="player-name">{player.name}</span>
+                        <span className="text-xs text-muted tabular-nums">
+                          Cash:{' '}
+                          {formatCurrency(
+                            player.balance,
+                            room.meta.currencySymbol,
+                            room.meta.currencyLocale
+                          )}
+                        </span>
+                      </div>
+                      <div className="endgame-asset-grid">
+                        <div className="field">
+                          <label
+                            className="field-label"
+                            htmlFor={`endgame-prop-${player.id}`}
+                          >
+                            Properties value
+                          </label>
+                          <input
+                            id={`endgame-prop-${player.id}`}
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            step={1}
+                            className="input tabular-nums"
+                            value={vals.properties}
+                            onChange={(event) => {
+                              setError(null);
+                              const nextValue = event.target.value;
+                              setAssetInputs((prev) => ({
+                                ...prev,
+                                [player.id]: {
+                                  ...(prev[player.id] ?? { properties: '0', buildings: '0' }),
+                                  properties: nextValue,
+                                },
+                              }));
+                            }}
+                            disabled={busyAction !== null}
+                          />
+                        </div>
+                        <div className="field">
+                          <label
+                            className="field-label"
+                            htmlFor={`endgame-bldg-${player.id}`}
+                          >
+                            Houses / Hotels
+                          </label>
+                          <input
+                            id={`endgame-bldg-${player.id}`}
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            step={1}
+                            className="input tabular-nums"
+                            value={vals.buildings}
+                            onChange={(event) => {
+                              setError(null);
+                              const nextValue = event.target.value;
+                              setAssetInputs((prev) => ({
+                                ...prev,
+                                [player.id]: {
+                                  ...(prev[player.id] ?? { properties: '0', buildings: '0' }),
+                                  buildings: nextValue,
+                                },
+                              }));
+                            }}
+                            disabled={busyAction !== null}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="banker-confirm-row">
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busyAction !== null}
+                onClick={handleConfirmEndGame}
+              >
+                {busyAction === 'end_game' ? 'Ending game...' : 'Confirm End Game'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busyAction !== null}
+                onClick={() => {
+                  setEndGameOpen(false);
+                  setError(null);
+                }}
+              >
+                Cancel
+              </button>
             </div>
           </div>
         )}

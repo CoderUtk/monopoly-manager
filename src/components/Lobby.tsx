@@ -169,6 +169,7 @@ export function Lobby({ activeTab: controlledTab, onTabChange, onEnterRoom }: Lo
   );
   const [jailAmountInput, setJailAmountInput] = useState(String(DEFAULT_JAIL_AMOUNT));
   const [mortgageInterestPct, setMortgageInterestPct] = useState<0 | 10>(10);
+  const [includeAssetValues, setIncludeAssetValues] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -482,6 +483,7 @@ export function Lobby({ activeTab: controlledTab, onTabChange, onEnterRoom }: Lo
       restHouseAmount: restHouseAmount.value,
       jailAmount: jailAmount.value,
       mortgageInterestPct,
+      includeAssetValues,
       creatorId,
     });
     setCreateLoading(false);
@@ -660,17 +662,21 @@ export function Lobby({ activeTab: controlledTab, onTabChange, onEnterRoom }: Lo
                 </dl>
               </div>
 
-              {foundRoom.meta.status === 'active' || seats.length >= MAX_PLAYERS ? (
+              {foundRoom.meta.status !== 'lobby' || seats.length >= MAX_PLAYERS ? (
                 <div className="lobby-divider stack-xs">
                   <h3>
-                    {foundRoom.meta.status === 'active'
-                      ? 'Game already in progress'
-                      : `Room full (${seats.length}/${MAX_PLAYERS})`}
+                    {foundRoom.meta.status === 'ended'
+                      ? 'Game has ended'
+                      : foundRoom.meta.status === 'active'
+                        ? 'Game already in progress'
+                        : `Room full (${seats.length}/${MAX_PLAYERS})`}
                   </h3>
                   <p className="text-sm text-muted">
-                    {foundRoom.meta.status === 'active'
-                      ? 'New players cannot join after start. Reclaim an existing seat below.'
-                      : 'Maximum players reached. Reclaim an existing seat below.'}
+                    {foundRoom.meta.status === 'ended'
+                      ? 'This game is finished. Reclaim an existing seat below to view final standings and stats.'
+                      : foundRoom.meta.status === 'active'
+                        ? 'New players cannot join after start. Reclaim an existing seat below.'
+                        : 'Maximum players reached. Reclaim an existing seat below.'}
                   </p>
                 </div>
               ) : (
@@ -1081,6 +1087,26 @@ export function Lobby({ activeTab: controlledTab, onTabChange, onEnterRoom }: Lo
                 );
               })}
             </div>
+          </div>
+
+          <div className="field">
+            <label className="lobby-toggle-row" htmlFor="lobby-include-assets">
+              <input
+                id="lobby-include-assets"
+                type="checkbox"
+                className="lobby-toggle-checkbox"
+                checked={includeAssetValues}
+                onChange={(event) => setIncludeAssetValues(event.target.checked)}
+                disabled={createLoading}
+              />
+              <span className="lobby-toggle-copy">
+                <span className="field-label">Count properties &amp; houses/hotels at Game End</span>
+                <span className="field-hint">
+                  Optional. Let the Banker enter property and house/hotel values when ending the
+                  game.
+                </span>
+              </span>
+            </label>
           </div>
 
           {createError && (

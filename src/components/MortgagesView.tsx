@@ -41,7 +41,10 @@ function formatShortTime(timestamp: number): string {
 export function MortgagesView({ room, playerId }: MortgagesViewProps) {
   const players = room.players ?? {};
   const me = players[playerId] ?? null;
-  const isBanker = Boolean(me && me.status === 'active' && playerId === room.meta.bankerId);
+  const isGameEnded = room.meta.status === 'ended';
+  const isBanker = Boolean(
+    !isGameEnded && me && me.status === 'active' && playerId === room.meta.bankerId
+  );
 
   const activePlayers = useMemo(
     () =>
@@ -176,6 +179,14 @@ export function MortgagesView({ room, playerId }: MortgagesViewProps) {
 
   return (
     <div className="stack-md">
+      {isGameEnded && (
+        <section className="panel" role="status">
+          <p className="text-sm text-muted">
+            Game ended. Mortgages are read-only unless the Banker reopens the game from the Table
+            tab.
+          </p>
+        </section>
+      )}
       {isBanker && (
         <section className="panel stack-md" aria-label="Issue mortgage">
           <div className="row-between">

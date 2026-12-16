@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.navalo.monopolymanager",
+      "sha256_cert_fingerprints": [
+        "A5:CD:14:7F:87:09:82:06:A3:A5:05:C0:00:CC:21:5D:71:EB:C7:CE:24:15:BE:1E:D4:BA:C7:BB:40:55:59:E2"
+      ]
+    }
+  }
+]

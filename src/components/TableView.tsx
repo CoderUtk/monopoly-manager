@@ -27,6 +27,7 @@ import {
 } from '../lib/ledger';
 import { runRoomMutation } from '../lib/roomStore';
 import { BankerBar } from './BankerBar';
+import { GameOverView } from './GameOverView';
 import { PaySheet, type PaySheetMode } from './PaySheet';
 import './TableView.css';
 
@@ -258,6 +259,10 @@ export function TableView({
         </section>
       </div>
     );
+  }
+
+  if (status === 'ended') {
+    return <GameOverView room={room} playerId={me.id} onError={onError} />;
   }
 
   function openPaySheet(mode: PaySheetMode, initialRecipientId?: string) {

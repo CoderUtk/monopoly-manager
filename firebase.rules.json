@@ -10,7 +10,7 @@
             ".validate": "newData.isString() && newData.val().length === 6"
           },
           "status": {
-            ".validate": "newData.val() === 'lobby' || newData.val() === 'active'"
+            ".validate": "newData.val() === 'lobby' || newData.val() === 'active' || newData.val() === 'ended'"
           },
           "bankerId": {
             ".validate": "newData.isString()"
