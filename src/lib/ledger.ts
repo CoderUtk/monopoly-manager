@@ -13,7 +13,7 @@ import {
   getTakenColorOwners,
   isValidPlayerColor,
 } from './colors';
-import { buildPropertyMap } from './propertyCatalog';
+import { buildPropertyMap, isMortgaged, unownedProperty } from './propertyCatalog';
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 6;
@@ -619,7 +619,13 @@ export function applyPayment(
  */
 export function issueMortgage(
   room: RoomState,
-  input: { playerId: string; propertyName: string; principal: number; actorId: string }
+  input: {
+    playerId: string;
+    principal: number;
+    actorId: string;
+    propertyName?: string;
+    propertyId?: string;
+  }
 ): RoomState {
   requireActiveGame(room);
   requireBanker(room, input.actorId);
@@ -628,7 +634,17 @@ export function issueMortgage(
   const transactions = getTransactionsMap(room);
 
   const player = requireActivePlayer(players, input.playerId, 'Player');
-  const propertyName = input.propertyName.trim();
+  let propertyName = (input.propertyName ?? '').trim();
+  if (room.meta.trackProperties) {
+    const property = room.properties?.[input.propertyId ?? ''];
+    if (!property || property.ownerId !== player.id) {
+      throw new LedgerError('NOT_OWNER', `${player.name} does not own that property.`);
+    }
+    if (isMortgaged(room, property.id)) {
+      throw new LedgerError('PROPERTY_MORTGAGED', `${property.name} is already mortgaged.`);
+    }
+    propertyName = property.name;
+  }
   if (propertyName.length < 1 || propertyName.length > MAX_PROPERTY_NAME_LENGTH) {
     throw new LedgerError(
       'INVALID_PROPERTY_NAME',
@@ -648,6 +664,7 @@ export function issueMortgage(
     principal,
     payoffAmount,
     active: true,
+    ...(room.meta.trackProperties ? { propertyId: input.propertyId } : {}),
     createdAt: now,
     clearedAt: null,
   };
@@ -788,6 +805,13 @@ export function markPlayerExit(
     }
   }
 
+  const nextProperties = Object.fromEntries(
+    Object.entries(room.properties ?? {}).map(([id, property]) => [
+      id,
+      property.ownerId === target.id ? unownedProperty(property) : property,
+    ])
+  );
+
   let nextBankerId = room.meta.bankerId;
   if (target.id === room.meta.bankerId) {
     const nextActive = Object.values(nextPlayers)
@@ -813,6 +837,7 @@ export function markPlayerExit(
     },
     players: nextPlayers,
     mortgages: nextMortgages,
+    properties: nextProperties,
     transactions: {
       ...transactions,
       [tx.id]: tx,

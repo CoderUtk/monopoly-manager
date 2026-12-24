@@ -6,6 +6,8 @@ import {
   selectLobbyBanker,
   undoLastTransaction,
   applyPayment,
+  issueMortgage,
+  markPlayerExit,
 } from './ledger';
 import { assignProperty, moveProperty, returnProperty, setPropertyLevel } from './propertyActions';
 import { computeRoomStats } from './stats';
@@ -152,5 +154,29 @@ describe('rent tagged with a property', () => {
     const moved = moveProperty(owned(), { propertyId: 'p01', playerId: actor, actorId: actor });
     expect(() => rent(moved, 'p-raj')).toThrow(/does not own/);
     expect(() => rent(owned(), 'BANK')).toThrow(/does not own/);
+  });
+});
+
+const mortgage = (room: RoomState, playerId = 'p-raj') =>
+  issueMortgage(room, { playerId, propertyId: 'p01', principal: 1000, actorId: actor });
+
+describe('mortgages and exit with properties', () => {
+  it('mortgages an owned property once', () => {
+    const room = mortgage(owned());
+    expect(Object.values(room.mortgages)[0]).toMatchObject({ propertyId: 'p01', propertyName: 'Mumbai' });
+    expect(() => mortgage(room)).toThrow(/already mortgaged/i);
+    expect(() => mortgage(owned(), 'p-priya')).toThrow(/does not own/i);
+  });
+
+  it('keeps free-text mortgages when tracking is off', () => {
+    const room = issueMortgage(makeRoom(), {
+      playerId: 'p-raj', propertyName: 'Goa', principal: 1000, actorId: actor,
+    });
+    expect(Object.values(room.mortgages)[0].propertyName).toBe('Goa');
+  });
+
+  it('returns a leaver’s properties to the Bank', () => {
+    const room = markPlayerExit(owned(), { targetPlayerId: 'p-raj', status: 'bankrupt', actorId: actor });
+    expect(room.properties?.p01).toEqual(base().properties?.p01);
   });
 });
