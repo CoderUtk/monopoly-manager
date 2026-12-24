@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { AlertTriangle, MapPinned } from 'lucide-react';
+import { AlertTriangle, ChevronDown, MapPinned } from 'lucide-react';
 import type { Player, Property, RoomState } from '../types/game';
 import {
   assignProperty,
@@ -340,7 +340,10 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                   </div>
                   {isBanker && (
                     <details>
-                      <summary className="ledger-details-summary">Manage</summary>
+                      <summary className="ledger-details-summary">
+                        <span>Manage</span>
+                        <ChevronDown size={16} aria-hidden="true" />
+                      </summary>
                       <PropertyControls
                         key={`${property.id}-${property.level}`}
                         property={property}

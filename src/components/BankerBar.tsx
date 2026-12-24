@@ -652,7 +652,9 @@ export function BankerBar({
                 <h3>End game &amp; calculate winner</h3>
               </div>
               <p className="text-sm text-muted">
-                {room.meta.includeAssetValues
+                {room.meta.includeAssetValues && room.meta.trackProperties
+                  ? 'Values are pre-filled from tracked properties, mortgaged ones included (payoffs are subtracted separately). Check them, then confirm.'
+                  : room.meta.includeAssetValues
                   ? 'Enter each player’s unmortgaged property and house/hotel values, then confirm. You can reopen the game anytime if needed.'
                   : 'Lock all balances and show final standings and stats for everyone. You can reopen the game later if needed.'}
               </p>
