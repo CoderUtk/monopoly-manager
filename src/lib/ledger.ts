@@ -499,6 +499,7 @@ export function applyPayment(
     actorId: string;
     note?: string;
     type?: 'transfer' | 'bank_pay' | 'pass_start';
+    propertyId?: string;
   }
 ): RoomState {
   requireActiveGame(room);
@@ -580,6 +581,14 @@ export function applyPayment(
     };
   }
 
+  if (input.propertyId) {
+    const property = room.properties?.[input.propertyId];
+    if (!property || property.ownerId !== input.toId) {
+      const name = players[input.toId]?.name ?? 'The Bank';
+      throw new LedgerError('NOT_OWNER', `${name} does not own that property.`);
+    }
+  }
+
   const tx = createTransactionRecord({
     type: 'transfer',
     fromId: sender.id,
@@ -588,6 +597,7 @@ export function applyPayment(
     actorId: input.actorId,
     createdAt: now,
     note: input.note,
+    propertyId: input.propertyId,
   });
 
   return {

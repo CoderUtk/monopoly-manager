@@ -5,6 +5,7 @@ import {
   startGame,
   selectLobbyBanker,
   undoLastTransaction,
+  applyPayment,
 } from './ledger';
 import { assignProperty, moveProperty, returnProperty, setPropertyLevel } from './propertyActions';
 import { computeRoomStats } from './stats';
@@ -132,5 +133,24 @@ describe('property actions', () => {
     };
     expect(() => moveProperty(room, { propertyId: 'p01', playerId: 'p-priya', actorId: actor })).toThrow(/mortgage/i);
     expect(() => returnProperty(room, { propertyId: 'p01', refund: 0, actorId: actor })).toThrow(/mortgage/i);
+  });
+});
+
+const rent = (room: RoomState, toId: string) =>
+  applyPayment(room, {
+    fromId: 'p-priya', toId, amount: 500, actorId: 'p-priya', note: 'Rent', propertyId: 'p01',
+  });
+
+describe('rent tagged with a property', () => {
+  it('stores the property on rent', () => {
+    expect(Object.values(rent(owned(), 'p-raj').transactions).pop()).toMatchObject({
+      propertyId: 'p01', note: 'Rent',
+    });
+  });
+
+  it('refuses rent for a property the recipient no longer owns', () => {
+    const moved = moveProperty(owned(), { propertyId: 'p01', playerId: actor, actorId: actor });
+    expect(() => rent(moved, 'p-raj')).toThrow(/does not own/);
+    expect(() => rent(owned(), 'BANK')).toThrow(/does not own/);
   });
 });
