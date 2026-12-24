@@ -5,13 +5,14 @@ import {
   ChevronDown,
   ChevronRight,
   Home,
-  Landmark,
+  Landmark, MapPinned,
   Lock,
   PartyPopper,
   Play,
   Send,
   ShieldCheck,
 } from 'lucide-react';
+import { ownedProperties } from '../lib/propertyCatalog';
 import type { RoomState } from '../types/game';
 import { getPlayerColorStyle } from '../lib/colors';
 import { formatCurrency } from '../lib/format';
@@ -35,6 +36,7 @@ export interface TableViewProps {
   room: RoomState;
   playerId: string;
   onOpenMortgages: () => void;
+  onOpenProperties: () => void;
   onError?: (message: string) => void;
 }
 
@@ -48,6 +50,7 @@ export function TableView({
   room,
   playerId,
   onOpenMortgages,
+  onOpenProperties,
   onError,
 }: TableViewProps) {
   const [paySheet, setPaySheet] = useState<PaySheetState>({
@@ -360,6 +363,23 @@ export function TableView({
             <ChevronRight size={18} aria-hidden="true" />
           </span>
         </button>
+
+        {room.meta.trackProperties && (
+          <button
+            type="button"
+            className="btn btn-secondary wallet-mortgage-btn"
+            onClick={onOpenProperties}
+          >
+            <span className="row">
+              <MapPinned size={18} aria-hidden="true" />
+              <span>My properties</span>
+            </span>
+            <span className="row">
+              <span className="pill tabular-nums">{ownedProperties(room, me.id).length}</span>
+              <ChevronRight size={18} aria-hidden="true" />
+            </span>
+          </button>
+        )}
 
         {isActive && (
           <>

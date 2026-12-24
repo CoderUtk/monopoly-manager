@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   History,
-  Landmark,
+  Landmark, MapPinned,
   LogOut,
   QrCode,
   RefreshCw,
@@ -17,13 +17,15 @@ import { LandingPage } from './components/LandingPage';
 import { ShareSheet } from './components/ShareSheet';
 import { TableView } from './components/TableView';
 import { MortgagesView } from './components/MortgagesView';
+import { PropertiesView } from './components/PropertiesView';
 import { HistoryView } from './components/HistoryView';
 
-export type ActiveTab = 'table' | 'mortgages' | 'history';
+export type ActiveTab = 'table' | 'mortgages' | 'properties' | 'history';
 
 const TABS: ReadonlyArray<{ id: ActiveTab; label: string; icon: typeof Users }> = [
   { id: 'table', label: 'Table', icon: Users },
   { id: 'mortgages', label: 'Mortgages', icon: Landmark },
+  { id: 'properties', label: 'Properties', icon: MapPinned },
   { id: 'history', label: 'History', icon: History },
 ];
 
@@ -336,11 +338,16 @@ export function App() {
                   room={room}
                   playerId={currentPlayer.id}
                   onOpenMortgages={() => setActiveTab('mortgages')}
+                  onOpenProperties={() => setActiveTab('properties')}
                 />
               )}
 
               {!isLobby && activeTab === 'mortgages' && (
                 <MortgagesView room={room} playerId={currentPlayer.id} />
+              )}
+
+              {!isLobby && activeTab === 'properties' && (
+                <PropertiesView room={room} playerId={currentPlayer.id} />
               )}
 
               {!isLobby && activeTab === 'history' && (
@@ -354,7 +361,7 @@ export function App() {
       {showBottomNav && (
         <nav className="app-bottomnav" aria-label="Primary navigation">
           <div className="app-bottomnav-inner">
-            {TABS.map((tab) => {
+            {TABS.filter((tab) => tab.id !== 'properties' || room?.meta.trackProperties).map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
               return (
