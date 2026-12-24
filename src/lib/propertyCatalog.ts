@@ -59,3 +59,23 @@ export function isMortgaged(room: RoomState, propertyId: string): boolean {
 export function unownedProperty({ id, name, price }: Property): Property {
   return { id, name, price, level: 0, buildingSpend: 0 };
 }
+
+export function sortedProperties(room: RoomState): Property[] {
+  return Object.values(room.properties ?? {}).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export function ownedProperties(room: RoomState, ownerId: string): Property[] {
+  return sortedProperties(room).filter((property) => property.ownerId === ownerId);
+}
+
+/** End-game starting values: deed prices and what was spent on buildings. */
+export function assetPrefill(
+  room: RoomState,
+  playerId: string
+): { properties: number; buildings: number } {
+  const owned = ownedProperties(room, playerId);
+  return {
+    properties: owned.reduce((sum, property) => sum + property.price, 0),
+    buildings: owned.reduce((sum, property) => sum + property.buildingSpend, 0),
+  };
+}

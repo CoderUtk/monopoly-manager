@@ -11,7 +11,8 @@ import {
 } from './ledger';
 import { assignProperty, moveProperty, returnProperty, setPropertyLevel } from './propertyActions';
 import { computeRoomStats } from './stats';
-import { buildPropertyMap, DEFAULT_PROPERTIES } from './propertyCatalog';
+import { assetPrefill, buildPropertyMap, DEFAULT_PROPERTIES } from './propertyCatalog';
+import { computePropertyStats } from './propertyStats';
 import { applyRoomTransactionCallback } from './roomStore';
 import type { PropertyInput, RoomState } from '../types/game';
 
@@ -178,5 +179,27 @@ describe('mortgages and exit with properties', () => {
   it('returns a leaver’s properties to the Bank', () => {
     const room = markPlayerExit(owned(), { targetPlayerId: 'p-raj', status: 'bankrupt', actorId: actor });
     expect(room.properties?.p01).toEqual(base().properties?.p01);
+  });
+});
+
+describe('property statistics', () => {
+  it('totals rent per property and per player, ignoring undone rent', () => {
+    const room = rent(rent(owned(), 'p-raj'), 'p-raj');
+    expect(computePropertyStats(room, 'p-raj').table).toEqual([
+      { propertyId: 'p01', name: 'Mumbai', total: 1000, times: 2, returnPct: 12 },
+    ]);
+    expect(computePropertyStats(room, 'p-raj').earned[0].amount).toBe(1000);
+    expect(computePropertyStats(room, 'p-priya').paid[0].amount).toBe(1000);
+    const undone = undoLastTransaction(room, { actorId: actor });
+    expect(computePropertyStats(undone, 'p-raj').table[0]).toMatchObject({ total: 500, times: 1 });
+  });
+
+  it('is empty for a room without properties', () => {
+    expect(computePropertyStats(makeRoom(), 'p-raj')).toEqual({ table: [], earned: [], paid: [] });
+  });
+
+  it('pre-fills end-game values', () => {
+    const room = setPropertyLevel(owned(), { propertyId: 'p01', level: 4, amount: 3000, actorId: actor });
+    expect(assetPrefill(room, 'p-raj')).toEqual({ properties: 8500, buildings: 3000 });
   });
 });
