@@ -12,6 +12,7 @@ import {
   getTakenColorOwners,
   isValidPlayerColor,
 } from './colors';
+import { buildPropertyMap } from './propertyCatalog';
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 6;
@@ -295,6 +296,7 @@ export function createInitialRoom(input: CreateRoomInput): RoomState {
   const creatorId = input.creatorId?.trim() || generateId();
   const currencyLocale = input.currencyLocale?.trim() || (currencySymbol === '₹' ? 'en-IN' : 'en-US');
   const now = Date.now();
+  const properties = input.properties ? buildPropertyMap(input.properties) : {};
 
   return {
     meta: {
@@ -315,6 +317,7 @@ export function createInitialRoom(input: CreateRoomInput): RoomState {
       restHouseAmount,
       jailAmount,
       includeAssetValues: Boolean(input.includeAssetValues),
+      trackProperties: Boolean(input.properties),
     },
     players: {
       [creatorId]: {
@@ -327,6 +330,7 @@ export function createInitialRoom(input: CreateRoomInput): RoomState {
       },
     },
     mortgages: {},
+    properties,
     transactions: {},
   };
 }

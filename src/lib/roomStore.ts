@@ -54,10 +54,12 @@ function normalizeRoomState(raw: unknown): RoomState | null {
       restHouseAmount: candidate.meta.restHouseAmount ?? DEFAULT_REST_HOUSE_AMOUNT,
       jailAmount: candidate.meta.jailAmount ?? DEFAULT_JAIL_AMOUNT,
       includeAssetValues: Boolean(candidate.meta.includeAssetValues),
+      trackProperties: Boolean(candidate.meta.trackProperties),
       ...(typeof endedAt === 'number' && Number.isFinite(endedAt) ? { endedAt } : {}),
     },
     players: normalizeRecordMap(candidate.players),
     mortgages: normalizeRecordMap(candidate.mortgages),
+    properties: normalizeRecordMap(candidate.properties),
     transactions: normalizeRecordMap(candidate.transactions),
   };
 }

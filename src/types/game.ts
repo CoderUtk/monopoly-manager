@@ -24,7 +24,9 @@ export type TransactionType =
   | 'remove'
   | 'undo'
   | 'end_game'
-  | 'reopen_game';
+  | 'reopen_game'
+  | 'property'
+  | 'building';
 
 export interface RoomMeta {
   code: string;
@@ -34,6 +36,7 @@ export interface RoomMeta {
   status: RoomStatus;
   endedAt?: number;
   includeAssetValues?: boolean;
+  trackProperties?: boolean;
   currencySymbol: string;
   currencyLocale: string;
   startingCash: number;
@@ -58,9 +61,27 @@ export interface Player {
   finalBuildingValue?: number;
 }
 
+export interface Property {
+  id: string;
+  name: string;
+  price: number;
+  /** Absent while the Bank holds it. */
+  ownerId?: string;
+  /** 0 bare, 1-3 houses, 4 hotel. */
+  level: number;
+  buildingSpend: number;
+  pricePaid?: number;
+}
+
+export interface PropertyInput {
+  name: string;
+  price: number;
+}
+
 export interface Mortgage {
   id: string;
   playerId: string;
+  propertyId?: string;
   propertyName: string;
   principal: number;
   payoffAmount: number;
@@ -77,6 +98,9 @@ export interface Transaction {
   amount: number;
   note?: string;
   mortgageId?: string;
+  propertyId?: string;
+  /** Snapshot before a property change, used by Undo. */
+  propertyBefore?: Property;
   splits?: Record<string, number>;
   actorId: string;
   createdAt: number;
@@ -88,6 +112,7 @@ export interface RoomState {
   meta: RoomMeta;
   players: Record<string, Player>;
   mortgages: Record<string, Mortgage>;
+  properties?: Record<string, Property>;
   transactions: Record<string, Transaction>;
 }
 
@@ -111,6 +136,8 @@ export interface CreateRoomInput {
   restHouseAmount?: number;
   jailAmount?: number;
   includeAssetValues?: boolean;
+  /** Present means property tracking is on. */
+  properties?: PropertyInput[];
   code?: string;
   creatorId?: string;
 }
