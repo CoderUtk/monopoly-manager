@@ -23,7 +23,7 @@ import {
   type EndGameAssetInput,
 } from '../lib/ledger';
 import { formatCurrency } from '../lib/format';
-import { noteWithProperty, propertyChangeTitle } from '../lib/propertyCatalog';
+import { assetPrefill, noteWithProperty, propertyChangeTitle } from '../lib/propertyCatalog';
 import { runRoomMutation } from '../lib/roomStore';
 import './TableView.css';
 
@@ -199,9 +199,10 @@ export function BankerBar({
     if (!endGameOpen) {
       const nextInputs: Record<string, AssetFieldValues> = {};
       for (const player of activePlayers) {
+        const tracked = room.meta.trackProperties ? assetPrefill(room, player.id) : null;
         nextInputs[player.id] = {
-          properties: String(player.finalPropertyValue ?? 0),
-          buildings: String(player.finalBuildingValue ?? 0),
+          properties: String(tracked?.properties ?? player.finalPropertyValue ?? 0),
+          buildings: String(tracked?.buildings ?? player.finalBuildingValue ?? 0),
         };
       }
       setAssetInputs(nextInputs);

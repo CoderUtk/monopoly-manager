@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { formatCurrency } from '../lib/format';
 import { computeRoomStats } from '../lib/stats';
+import { PropertyStatsCards } from './PropertyStatsCards';
 import type { RoomState } from '../types/game';
 import './LedgerViews.css';
 
@@ -154,6 +155,14 @@ export function StatsPanels({
           </div>
         </div>
       </div>
+
+      {room.meta.trackProperties && (
+        <PropertyStatsCards
+          room={room}
+          playerId={targetPlayerId}
+          playerName={isViewingSelf ? null : targetName}
+        />
+      )}
 
       {showBankerEconomy && (
         <div className="stats-card stats-card--wide" aria-label="Banker economy split">
