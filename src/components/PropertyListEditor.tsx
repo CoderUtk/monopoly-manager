@@ -1,18 +1,25 @@
-import { Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Palette, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
   DEFAULT_PROPERTIES,
   MAX_PROPERTIES,
   MAX_PROPERTY_NAME_LENGTH,
 } from '../lib/propertyCatalog';
+import type { PropertyColor } from '../types/game';
+import { propertyTint } from './propertyTint';
+
+const COLORS: PropertyColor[] = ['red', 'green', 'blue', 'orange', 'white'];
+const PAIRS = [1, 2, 3, 4, 5];
 
 export interface PropertyRow {
   name: string;
   /** Digits only while editing. */
   price: string;
+  color?: PropertyColor;
+  pair?: number;
 }
 
 export function defaultPropertyRows(): PropertyRow[] {
-  return DEFAULT_PROPERTIES.map(({ name, price }) => ({ name, price: String(price) }));
+  return DEFAULT_PROPERTIES.map((input) => ({ ...input, price: String(input.price) }));
 }
 
 export function PropertyListEditor({
@@ -32,7 +39,24 @@ export function PropertyListEditor({
       <span className="field-hint">{rows.length} properties. Edit names and prices to match your board.</span>
       <ul className="property-editor">
         {rows.map((row, index) => (
-          <li key={index} className="property-editor-row">
+          <li
+            key={index}
+            style={propertyTint(row.color).style}
+            className="property-editor-row property-tint"
+          >
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              aria-label={`Property ${index + 1} colour: ${row.color ?? 'white'}. Change`}
+              onClick={() =>
+                update(index, {
+                  color: COLORS[(COLORS.indexOf(row.color ?? 'white') + 1) % COLORS.length],
+                })
+              }
+              disabled={disabled}
+            >
+              <Palette size={18} aria-hidden="true" />
+            </button>
             <input
               type="text"
               className="input"
@@ -61,6 +85,30 @@ export function PropertyListEditor({
             >
               <Trash2 size={18} aria-hidden="true" />
             </button>
+            {row.color === 'white' && (
+              <select
+                className="select property-editor-pair"
+                aria-label={`Property ${index + 1} combo`}
+                value={row.pair ?? 0}
+                onChange={(event) =>
+                  update(index, { pair: Number(event.target.value) || undefined })
+                }
+                disabled={disabled}
+              >
+                <option value={0}>No combo</option>
+                {PAIRS.map((pair) => {
+                  const partners = rows
+                    .filter((other, i) => i !== index && other.color === 'white' && other.pair === pair)
+                    .map((other) => other.name);
+                  return (
+                    <option key={pair} value={pair}>
+                      Combo {pair}
+                      {partners.length > 0 ? ` (with ${partners.join(', ')})` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            )}
           </li>
         ))}
       </ul>
@@ -68,7 +116,7 @@ export function PropertyListEditor({
         <button
           type="button"
           className="btn btn-secondary"
-          onClick={() => onChange([...rows, { name: '', price: '' }])}
+          onClick={() => onChange([...rows, { name: '', price: '', color: 'white' }])}
           disabled={disabled || rows.length >= MAX_PROPERTIES}
         >
           <Plus size={18} aria-hidden="true" />

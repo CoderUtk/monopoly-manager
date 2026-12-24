@@ -8,6 +8,9 @@ import {
   setPropertyLevel,
 } from '../lib/propertyActions';
 import {
+  comboPartners,
+  hasDoubleRent,
+  holdsCombo,
   HOTEL_LEVEL,
   isMortgaged,
   levelLabel,
@@ -16,6 +19,7 @@ import {
 } from '../lib/propertyCatalog';
 import { formatCurrency } from '../lib/format';
 import { runRoomMutation } from '../lib/roomStore';
+import { propertyTint } from './propertyTint';
 import './LedgerViews.css';
 
 type Run = (rowId: string, mutator: (room: RoomState) => RoomState) => Promise<boolean>;
@@ -324,8 +328,16 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
               <span className="pill tabular-nums">{owned.length}</span>
             </div>
             <ul className="ledger-list">
-              {owned.map((property) => (
-                <li key={property.id} className="mortgage-row">
+              {owned.map((property) => {
+                const tint = propertyTint(property.color);
+                const partners = comboPartners(room, property.id);
+                return (
+                <li
+                  key={property.id}
+                  style={tint.style}
+                  title={tint.title}
+                  className={`mortgage-row ${tint.className}`}
+                >
                   <div className="mortgage-row-top">
                     <div className="mortgage-title-group">
                       <span className="mortgage-property-name">{property.name}</span>
@@ -334,10 +346,21 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                         {property.level > 0 && (
                           <span className="pill">{levelLabel(property.level)}</span>
                         )}
+                        {hasDoubleRent(room, property.id) && (
+                          <span className="pill pill-accent">2× rent</span>
+                        )}
+                        {holdsCombo(room, property.id) && (
+                          <span className="pill pill-accent">Combo</span>
+                        )}
                         {isMortgaged(room, property.id) && (
                           <span className="pill pill-danger">Mortgaged</span>
                         )}
                       </div>
+                      {partners.length > 0 && (
+                        <span className="text-xs text-muted">
+                          Combo with {partners.map((partner) => partner.name).join(', ')}
+                        </span>
+                      )}
                     </div>
                   </div>
                   {isBanker && (
@@ -358,7 +381,8 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                   )}
                   <RowError message={errorFor(property.id)} />
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </section>
         );
@@ -370,12 +394,20 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
           <span className="pill tabular-nums">{unowned.length}</span>
         </div>
         <ul className="ledger-list">
-          {unowned.map((property) => (
-            <li key={property.id} className="row-between">
-              <span>{property.name}</span>
-              <span className="text-muted tabular-nums">{money(property.price)}</span>
-            </li>
-          ))}
+          {unowned.map((property) => {
+            const tint = propertyTint(property.color);
+            return (
+              <li
+                key={property.id}
+                style={tint.style}
+                title={tint.title}
+                className={`row-between ${tint.className}`}
+              >
+                <span>{property.name}</span>
+                <span className="text-muted tabular-nums">{money(property.price)}</span>
+              </li>
+            );
+          })}
         </ul>
       </section>
     </div>

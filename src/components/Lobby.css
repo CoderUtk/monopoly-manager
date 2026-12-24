@@ -380,7 +380,27 @@
 
 .property-editor-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 6.5rem auto;
+  grid-template-columns: auto minmax(0, 1fr) 6.5rem auto;
   gap: var(--space-2);
   align-items: center;
+}
+
+.property-editor-pair {
+  grid-column: 2 / -1;
+}
+
+/* Phones: price drops under the name so the name stays readable. */
+@media (max-width: 30rem) {
+  .property-editor-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .property-editor-row input[inputmode='numeric'] {
+    order: 1;
+    grid-column: 2;
+  }
+
+  .property-editor-pair {
+    order: 2;
+  }
 }

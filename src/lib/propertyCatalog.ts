@@ -1,18 +1,18 @@
-import type { Property, PropertyInput, RoomState, Transaction } from '../types/game';
+import type { Property, PropertyColor, PropertyInput, RoomState, Transaction } from '../types/game';
 
 export const MAX_PROPERTIES = 60;
 export const MAX_PROPERTY_NAME_LENGTH = 40;
 
-const row = (name: string, price: number): PropertyInput => ({ name, price });
+const group = (color: PropertyColor, rows: [string, number, number?][]): PropertyInput[] =>
+  rows.map(([name, price, pair]) => ({ name, price, color, ...(pair ? { pair } : {}) }));
 
-/** Default list: Indian "Business" board, grouped Red, Green, Blue, Orange, transport and utility. */
+/** Default list: Indian "Business" board, by board colour. White is transport and utilities. */
 export const DEFAULT_PROPERTIES: PropertyInput[] = [
-  row('Mumbai', 8500), row('Ahmedabad', 8500), row('Kolkata', 6500), row('Hyderabad', 3500), row('Darjeeling', 2500),
-  row('New Delhi', 6000), row('Goa', 4000), row('Cochin', 3000), row('Mysore', 2500), row('Chandigarh', 2500),
-  row('Kanpur', 4000), row('Jaipur', 3000), row('Agra', 2500), row('Patna', 2000), row('Indore', 1500),
-  row('Chennai', 7000), row('Srinagar', 5000), row('Bengaluru', 4000), row('Amritsar', 3300), row('Shimla', 2200),
-  row('Air India', 10500), row('Railway', 9500), row('Motor Boat', 5500), row('BEST', 3500), row('Water Works', 3200),
-  row('Electric Company', 2500),
+  ...group('red', [['Mumbai', 8500], ['Ahmedabad', 4000], ['Kolkata', 6500], ['Hyderabad', 3500], ['Darjeeling', 2500]]),
+  ...group('green', [['New Delhi', 6000], ['Goa', 4000], ['Cochin', 3000], ['Mysore', 2500], ['Chandigarh', 2500]]),
+  ...group('blue', [['Kanpur', 4000], ['Jaipur', 3000], ['Agra', 2500], ['Patna', 2000], ['Indore', 1500]]),
+  ...group('orange', [['Chennai', 7000], ['Srinagar', 5000], ['Bengaluru', 4000], ['Amritsar', 3300], ['Shimla', 2200]]),
+  ...group('white', [['Air India', 10500, 3], ['Railway', 9500, 2], ['Motor Boat', 5500, 1], ['BEST', 3500, 2], ['Water Works', 3200, 3], ['Electric Company', 2500, 1]]),
 ];
 
 /** Validate a creator-edited list and key it by id (p01, p02, …) so it keeps its order. */
@@ -39,6 +39,12 @@ export function buildPropertyMap(list: PropertyInput[]): Record<string, Property
     }
     const id = `p${String(index + 1).padStart(2, '0')}`;
     map[id] = { id, name, price: input.price, level: 0, buildingSpend: 0 };
+    if (input.color) {
+      map[id].color = input.color;
+    }
+    if (input.color === 'white' && input.pair) {
+      map[id].pair = input.pair;
+    }
   });
   return map;
 }
@@ -56,8 +62,8 @@ export function isMortgaged(room: RoomState, propertyId: string): boolean {
 }
 
 /** The property as the Bank holds it: no owner, no buildings. */
-export function unownedProperty({ id, name, price }: Property): Property {
-  return { id, name, price, level: 0, buildingSpend: 0 };
+export function unownedProperty({ ownerId, pricePaid, ...deed }: Property): Property {
+  return { ...deed, level: 0, buildingSpend: 0 };
 }
 
 export function sortedProperties(room: RoomState): Property[] {
@@ -94,4 +100,39 @@ export function propertyChangeTitle(tx: Transaction, fromName: string, toName: s
 export function noteWithProperty(room: Pick<RoomState, 'properties'>, tx: Transaction): string | null {
   const name = tx.type === 'transfer' ? room.properties?.[tx.propertyId ?? '']?.name : undefined;
   return [tx.note?.trim(), name].filter(Boolean).join(' · ') || null;
+}
+
+/**
+ * Three of one colour doubles rent on the bare ones. A mortgaged property neither
+ * gets it nor counts towards the three. White pairs are not colour sets.
+ */
+export function hasDoubleRent(room: RoomState, propertyId: string): boolean {
+  const property = room.properties?.[propertyId];
+  if (!property?.ownerId || !property.color || property.color === 'white' || property.level > 0) {
+    return false;
+  }
+  if (isMortgaged(room, propertyId)) return false;
+  const inSet = ownedProperties(room, property.ownerId).filter(
+    (p) => p.color === property.color && !isMortgaged(room, p.id)
+  );
+  return inSet.length >= 3;
+}
+
+/** The other white properties in this one's combo. */
+export function comboPartners(room: RoomState, propertyId: string): Property[] {
+  const property = room.properties?.[propertyId];
+  if (!property?.pair) return [];
+  return sortedProperties(room).filter((p) => p.pair === property.pair && p.id !== propertyId);
+}
+
+/**
+ * True when the owner also holds a partner and neither is mortgaged.
+ * The card's special rule applies; nothing doubles.
+ */
+export function holdsCombo(room: RoomState, propertyId: string): boolean {
+  const ownerId = room.properties?.[propertyId]?.ownerId;
+  if (!ownerId || isMortgaged(room, propertyId)) return false;
+  return comboPartners(room, propertyId).some(
+    (p) => p.ownerId === ownerId && !isMortgaged(room, p.id)
+  );
 }

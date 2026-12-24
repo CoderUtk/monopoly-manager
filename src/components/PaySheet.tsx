@@ -5,7 +5,7 @@ import { applyPayment } from '../lib/ledger';
 import { getPlayerColorStyle } from '../lib/colors';
 import { computeQuickChips, formatCurrency } from '../lib/format';
 import { runRoomMutation } from '../lib/roomStore';
-import { isMortgaged, levelLabel, ownedProperties } from '../lib/propertyCatalog';
+import { hasDoubleRent, holdsCombo, isMortgaged, levelLabel, ownedProperties } from '../lib/propertyCatalog';
 import './TableView.css';
 
 export type PaySheetMode = 'player_pay' | 'bank_pay';
@@ -618,6 +618,8 @@ export function PaySheet({
                     {[
                       property.name,
                       levelLabel(property.level),
+                      hasDoubleRent(room, property.id) ? '2× rent' : '',
+                      holdsCombo(room, property.id) ? 'combo' : '',
                       isMortgaged(room, property.id) ? 'mortgaged' : '',
                     ]
                       .filter(Boolean)

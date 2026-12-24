@@ -61,10 +61,15 @@ export interface Player {
   finalBuildingValue?: number;
 }
 
+export type PropertyColor = 'red' | 'green' | 'blue' | 'orange' | 'white';
+
 export interface Property {
   id: string;
   name: string;
   price: number;
+  color?: PropertyColor;
+  /** White properties sharing a number form a combo (special rule on the card). */
+  pair?: number;
   /** Absent while the Bank holds it. */
   ownerId?: string;
   /** 0 bare, 1-3 houses, 4 hotel. */
@@ -76,6 +81,8 @@ export interface Property {
 export interface PropertyInput {
   name: string;
   price: number;
+  color?: PropertyColor;
+  pair?: number;
 }
 
 export interface Mortgage {

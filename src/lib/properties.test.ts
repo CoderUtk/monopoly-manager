@@ -11,7 +11,7 @@ import {
 } from './ledger';
 import { assignProperty, moveProperty, returnProperty, setPropertyLevel } from './propertyActions';
 import { computeRoomStats } from './stats';
-import { assetPrefill, buildPropertyMap, DEFAULT_PROPERTIES } from './propertyCatalog';
+import { assetPrefill, buildPropertyMap, DEFAULT_PROPERTIES, hasDoubleRent, holdsCombo } from './propertyCatalog';
 import { computePropertyStats } from './propertyStats';
 import { applyRoomTransactionCallback } from './roomStore';
 import type { PropertyInput, RoomState } from '../types/game';
@@ -41,7 +41,7 @@ describe('property catalog and room setup', () => {
   it('has 26 default properties', () => {
     const map = buildPropertyMap(DEFAULT_PROPERTIES);
     expect(Object.keys(map)).toHaveLength(26);
-    expect(map.p01).toEqual({ id: 'p01', name: 'Mumbai', price: 8500, level: 0, buildingSpend: 0 });
+    expect(map.p01).toEqual({ id: 'p01', name: 'Mumbai', price: 8500, color: 'red', level: 0, buildingSpend: 0 });
   });
 
   it.each([
@@ -228,5 +228,171 @@ describe('undo restores every property action', () => {
     expect(() =>
       setPropertyLevel(owned(), { propertyId: 'p01', level: 1, amount: 99999, actorId: actor })
     ).toThrow(/balance|limit/i);
+  });
+});
+
+describe('property colours', () => {
+  const give = (room: RoomState, ...ids: string[]) =>
+    ids.reduce(
+      (next, propertyId) =>
+        assignProperty(next, { propertyId, playerId: 'p-raj', amount: 0, actorId: actor }),
+      room
+    );
+
+  it('ships the board colours, and Ahmedabad at 4000', () => {
+    const map = buildPropertyMap(DEFAULT_PROPERTIES);
+    expect(map.p02).toMatchObject({ name: 'Ahmedabad', price: 4000, color: 'red' });
+    expect(map.p21).toMatchObject({ name: 'Air India', color: 'white' });
+  });
+
+  it('keeps the colour when a property goes back to the Bank', () => {
+    const room = returnProperty(give(base(), 'p01'), { propertyId: 'p01', refund: 0, actorId: actor });
+    expect(room.properties?.p01.color).toBe('red');
+  });
+
+  it('doubles rent only for a bare property in a set of three', () => {
+    expect(hasDoubleRent(give(base(), 'p01', 'p02'), 'p01')).toBe(false);
+    const set = give(base(), 'p01', 'p02', 'p03');
+    expect(hasDoubleRent(set, 'p01')).toBe(true);
+    const built = setPropertyLevel(set, { propertyId: 'p01', level: 1, amount: 0, actorId: actor });
+    expect(hasDoubleRent(built, 'p01')).toBe(false);
+  });
+
+  it('never doubles white properties by colour', () => {
+    expect(hasDoubleRent(give(base(), 'p21', 'p22', 'p23'), 'p21')).toBe(false);
+  });
+});
+
+describe('white property combos', () => {
+  const give = (room: RoomState, propertyId: string, playerId = 'p-raj') =>
+    assignProperty(room, { propertyId, playerId, amount: 0, actorId: actor });
+
+  it('ships the three board combos', () => {
+    const map = buildPropertyMap(DEFAULT_PROPERTIES);
+    const partners = (name: string) => {
+      const pair = Object.values(map).find((p) => p.name === name)?.pair;
+      return Object.values(map).filter((p) => p.pair === pair).map((p) => p.name).sort();
+    };
+    expect(partners('Motor Boat')).toEqual(['Electric Company', 'Motor Boat']);
+    expect(partners('Railway')).toEqual(['BEST', 'Railway']);
+    expect(partners('Air India')).toEqual(['Air India', 'Water Works']);
+  });
+
+  it('marks a combo only when one player holds both, and never doubles it', () => {
+    const one = give(base(), 'p23');
+    expect(holdsCombo(one, 'p23')).toBe(false);
+    expect(holdsCombo(give(one, 'p26', 'p-priya'), 'p23')).toBe(false);
+    const both = give(one, 'p26');
+    expect(holdsCombo(both, 'p23')).toBe(true);
+    expect(hasDoubleRent(both, 'p23')).toBe(false);
+  });
+
+  it('keeps the creator’s combo choice, for white properties only', () => {
+    const map = buildPropertyMap([
+      { name: 'A', price: 1, color: 'white', pair: 2 },
+      { name: 'B', price: 1, color: 'red', pair: 2 },
+    ]);
+    expect(map.p01.pair).toBe(2);
+    expect(map.p02).not.toHaveProperty('pair');
+  });
+});
+
+describe('colour and combo edge cases', () => {
+  const give = (room: RoomState, ids: string[], playerId = 'p-raj') =>
+    ids.reduce(
+      (next, propertyId) => assignProperty(next, { propertyId, playerId, amount: 0, actorId: actor }),
+      room
+    );
+  const start = () => makeRoom(DEFAULT_PROPERTIES);
+
+  // Prices and colours as printed on the board, except Ahmedabad (misprint, really 4000).
+  it('matches the board', () => {
+    const map = buildPropertyMap(DEFAULT_PROPERTIES);
+    const prices = (color: string) =>
+      Object.values(map).filter((p) => p.color === color).map((p) => p.price);
+    expect(prices('red')).toEqual([8500, 4000, 6500, 3500, 2500]);
+    expect(prices('green')).toEqual([6000, 4000, 3000, 2500, 2500]);
+    expect(prices('blue')).toEqual([4000, 3000, 2500, 2000, 1500]);
+    expect(prices('orange')).toEqual([7000, 5000, 4000, 3300, 2200]);
+    expect(prices('white')).toEqual([10500, 9500, 5500, 3500, 3200, 2500]);
+  });
+
+  it('keeps doubling with four or five of a colour', () => {
+    const room = give(start(), ['p01', 'p02', 'p03', 'p04', 'p05']);
+    expect(['p01', 'p04', 'p05'].map((id) => hasDoubleRent(room, id))).toEqual([true, true, true]);
+  });
+
+  it('needs three of the same colour, not three of any', () => {
+    const room = give(start(), ['p01', 'p02', 'p06', 'p07']);
+    expect(['p01', 'p02', 'p06', 'p07'].some((id) => hasDoubleRent(room, id))).toBe(false);
+  });
+
+  it('drops the marker when the set is broken by a move, a return or an undo', () => {
+    const set = give(start(), ['p01', 'p02', 'p03']);
+    const moved = moveProperty(set, { propertyId: 'p03', playerId: 'p-priya', actorId: actor });
+    const returned = returnProperty(set, { propertyId: 'p03', refund: 0, actorId: actor });
+    const undone = undoLastTransaction(set, { actorId: actor });
+    expect([moved, returned, undone].map((room) => hasDoubleRent(room, 'p01'))).toEqual([false, false, false]);
+  });
+
+  it('keeps the other bare ones doubled when one of the set gets a house', () => {
+    const built = setPropertyLevel(give(start(), ['p01', 'p02', 'p03']), {
+      propertyId: 'p01', level: 2, amount: 0, actorId: actor,
+    });
+    expect(hasDoubleRent(built, 'p02')).toBe(true);
+  });
+
+  it('keeps colour and combo after the owner leaves', () => {
+    const room = markPlayerExit(give(start(), ['p23', 'p26']), {
+      targetPlayerId: 'p-raj', status: 'bankrupt', actorId: actor,
+    });
+    expect(room.properties?.p23).toEqual({
+      id: 'p23', name: 'Motor Boat', price: 5500, color: 'white', pair: 1, level: 0, buildingSpend: 0,
+    });
+    expect(holdsCombo(room, 'p23')).toBe(false);
+  });
+
+  it('survives the database round trip', () => {
+    const { value: stored } = applyRoomTransactionCallback(
+      JSON.parse(JSON.stringify(give(start(), ['p23', 'p26']))),
+      (room) => room,
+
+    );
+    expect(holdsCombo(stored!, 'p23')).toBe(true);
+    expect(stored!.properties?.p01.color).toBe('red');
+  });
+
+  it('shows no markers in a room made before colours existed', () => {
+    const plain = DEFAULT_PROPERTIES.map(({ name, price }) => ({ name, price }));
+    const room = give(makeRoom(plain), ['p01', 'p02', 'p03', 'p23', 'p26']);
+    expect(hasDoubleRent(room, 'p01')).toBe(false);
+    expect(holdsCombo(room, 'p23')).toBe(false);
+  });
+});
+
+describe('mortgaged properties and colour sets', () => {
+  const give = (room: RoomState, ids: string[]) =>
+    ids.reduce(
+      (next, propertyId) => assignProperty(next, { propertyId, playerId: 'p-raj', amount: 0, actorId: actor }),
+      room
+    );
+  const mortgage = (room: RoomState, propertyId: string) =>
+    issueMortgage(room, { playerId: 'p-raj', propertyName: '', propertyId, principal: 100, actorId: actor });
+  const start = () => makeRoom(DEFAULT_PROPERTIES);
+  const doubled = (room: RoomState, ids: string[]) => ids.map((id) => hasDoubleRent(room, id));
+
+  it('takes 2× off the whole set when fewer than three are left unmortgaged', () => {
+    const room = mortgage(give(start(), ['p01', 'p02', 'p03']), 'p02');
+    expect(doubled(room, ['p01', 'p02', 'p03'])).toEqual([false, false, false]);
+  });
+
+  it('keeps 2× on the others while three stay unmortgaged', () => {
+    const room = mortgage(give(start(), ['p01', 'p02', 'p03', 'p04']), 'p02');
+    expect(doubled(room, ['p01', 'p02', 'p03', 'p04'])).toEqual([true, false, true, true]);
+  });
+
+  it('breaks a combo while either half is mortgaged', () => {
+    const room = mortgage(give(start(), ['p23', 'p26']), 'p23');
+    expect([holdsCombo(room, 'p23'), holdsCombo(room, 'p26')]).toEqual([false, false]);
   });
 });

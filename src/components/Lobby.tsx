@@ -489,7 +489,7 @@ export function Lobby({ activeTab: controlledTab, onTabChange, onEnterRoom }: Lo
       includeAssetValues,
       properties: trackProperties
         ? propertyRows.map((row) => ({
-            name: row.name,
+            ...row,
             price: row.price === '' ? Number.NaN : Number(row.price),
           }))
         : undefined,
