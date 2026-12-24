@@ -204,11 +204,10 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
     .sort((a, b) => a.joinedAt - b.joinedAt || a.id.localeCompare(b.id));
   const isBanker = status === 'active' && playerId === bankerId;
   const unowned = sortedProperties(room).filter((property) => !property.ownerId);
-  const chosen = unowned.find((property) => property.id === propertyChoice) ?? unowned[0];
-  const buyerId = activePlayers.some((player) => player.id === buyerChoice)
-    ? buyerChoice
-    : (activePlayers[0]?.id ?? '');
-  const priceValue = price ?? String(chosen?.price ?? 0);
+  // No preselection: a stray or repeated tap must not charge anyone.
+  const chosen = unowned.find((property) => property.id === propertyChoice);
+  const buyerId = activePlayers.some((player) => player.id === buyerChoice) ? buyerChoice : '';
+  const priceValue = price ?? (chosen ? String(chosen.price) : '');
   const errorFor = (rowId: string) => (error?.rowId === rowId ? error.message : null);
 
   const run: Run = async (rowId, mutator) => {
@@ -225,7 +224,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
 
   async function handleAssign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!chosen) return;
+    if (!chosen || !buyerId) return;
     const ok = await run('assign', (latest) =>
       assignProperty(latest, {
         propertyId: chosen.id,
@@ -237,6 +236,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
     if (ok) {
       setPrice(null);
       setPropertyChoice('');
+      setBuyerChoice('');
     }
   }
 
@@ -248,7 +248,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
         </section>
       )}
 
-      {isBanker && chosen && (
+      {isBanker && unowned.length > 0 && (
         <section className="panel stack-md" aria-label="Assign property">
           <div className="row">
             <MapPinned size={20} aria-hidden="true" />
@@ -263,7 +263,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                 <select
                   id="assign-property"
                   className="select"
-                  value={chosen.id}
+                  value={chosen?.id ?? ''}
                   onChange={(event) => {
                     setPropertyChoice(event.target.value);
                     setPrice(null);
@@ -271,6 +271,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                   }}
                   disabled={busy}
                 >
+                  <option value="">Choose property</option>
                   {unowned.map((property) => (
                     <option key={property.id} value={property.id}>
                       {property.name} · {money(property.price)}
@@ -289,6 +290,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                   onChange={(event) => setBuyerChoice(event.target.value)}
                   disabled={busy}
                 >
+                  <option value="">Choose player</option>
                   {activePlayers.map((player) => (
                     <option key={player.id} value={player.id}>
                       {player.name}
@@ -305,7 +307,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
               />
             </div>
             <RowError message={errorFor('assign')} />
-            <button type="submit" className="btn btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-primary" disabled={busy || !chosen || !buyerId}>
               Assign
             </button>
           </form>

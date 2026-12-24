@@ -203,3 +203,30 @@ describe('property statistics', () => {
     expect(assetPrefill(room, 'p-raj')).toEqual({ properties: 8500, buildings: 3000 });
   });
 });
+
+describe('undo restores every property action', () => {
+  const hotel = () =>
+    setPropertyLevel(owned(), { propertyId: 'p01', level: 4, amount: 3000, actorId: actor });
+  const snapshot = (room: RoomState) => ({
+    properties: room.properties,
+    bank: room.meta.bankBalance,
+    balances: Object.values(room.players).map((p) => p.balance),
+  });
+
+  it.each<[string, () => RoomState, (room: RoomState) => RoomState]>([
+    ['level up', owned, (r) => setPropertyLevel(r, { propertyId: 'p01', level: 2, amount: 2000, actorId: actor })],
+    ['level down', hotel, (r) => setPropertyLevel(r, { propertyId: 'p01', level: 1, amount: 700, actorId: actor })],
+    ['move', hotel, (r) => moveProperty(r, { propertyId: 'p01', playerId: 'p-priya', actorId: actor })],
+    ['return', hotel, (r) => returnProperty(r, { propertyId: 'p01', refund: 1200, actorId: actor })],
+  ])('%s', (_name, setup, act) => {
+    const before = setup();
+    const after = undoLastTransaction(act(before), { actorId: actor });
+    expect(snapshot(after)).toEqual(snapshot(before));
+  });
+
+  it('refuses a house the owner cannot afford', () => {
+    expect(() =>
+      setPropertyLevel(owned(), { propertyId: 'p01', level: 1, amount: 99999, actorId: actor })
+    ).toThrow(/balance|limit/i);
+  });
+});

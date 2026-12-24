@@ -286,14 +286,16 @@ export function PaySheet({
         amount,
         actorId: me.id,
         note: trimmedNote || undefined,
-        propertyId: rentProperties.length > 0 && propertyId ? propertyId : undefined,
+        propertyId: propertyId || undefined,
       })
     );
 
     setSubmitting(false);
 
     if (!result.ok) {
-      setPropertyId('');
+      if (result.error.includes('does not own')) {
+        setPropertyId('');
+      }
       setError(result.error);
       return;
     }
