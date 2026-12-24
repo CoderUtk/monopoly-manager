@@ -1,4 +1,4 @@
-import type { Property, PropertyInput } from '../types/game';
+import type { Property, PropertyInput, RoomState } from '../types/game';
 
 export const MAX_PROPERTIES = 60;
 export const MAX_PROPERTY_NAME_LENGTH = 40;
@@ -41,4 +41,21 @@ export function buildPropertyMap(list: PropertyInput[]): Record<string, Property
     map[id] = { id, name, price: input.price, level: 0, buildingSpend: 0 };
   });
   return map;
+}
+
+export const HOTEL_LEVEL = 4;
+
+export function levelLabel(level: number): string {
+  if (level === HOTEL_LEVEL) return 'Hotel';
+  if (level === 1) return '1 house';
+  return level > 1 ? `${level} houses` : '';
+}
+
+export function isMortgaged(room: RoomState, propertyId: string): boolean {
+  return Object.values(room.mortgages ?? {}).some((m) => m.active && m.propertyId === propertyId);
+}
+
+/** The property as the Bank holds it: no owner, no buildings. */
+export function unownedProperty({ id, name, price }: Property): Property {
+  return { id, name, price, level: 0, buildingSpend: 0 };
 }

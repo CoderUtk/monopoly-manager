@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { createInitialRoom, joinOrReclaimPlayer, startGame, selectLobbyBanker } from './ledger';
+import {
+  createInitialRoom,
+  joinOrReclaimPlayer,
+  startGame,
+  selectLobbyBanker,
+  undoLastTransaction,
+} from './ledger';
+import { assignProperty, moveProperty, returnProperty, setPropertyLevel } from './propertyActions';
+import { computeRoomStats } from './stats';
 import { buildPropertyMap, DEFAULT_PROPERTIES } from './propertyCatalog';
 import { applyRoomTransactionCallback } from './roomStore';
 import type { PropertyInput, RoomState } from '../types/game';
@@ -53,5 +61,76 @@ describe('property catalog and room setup', () => {
     expect(applyRoomTransactionCallback(room, (r) => r).value?.properties).toEqual(room.properties);
     const { properties: _properties, ...legacy } = makeRoom();
     expect(applyRoomTransactionCallback(legacy, (r) => r).value?.properties).toEqual({});
+  });
+});
+
+const base = () => makeRoom(DEFAULT_PROPERTIES);
+const owned = () =>
+  assignProperty(base(), { propertyId: 'p01', playerId: 'p-raj', amount: 8500, actorId: actor });
+
+describe('property actions', () => {
+  it('assign charges the player and the Bank receives it', () => {
+    const room = owned();
+    expect(room.players['p-raj'].balance).toBe(6500);
+    expect(room.meta.bankBalance).toBe(108500);
+    expect(room.properties?.p01).toMatchObject({ ownerId: 'p-raj', pricePaid: 8500 });
+    expect(computeRoomStats(room, 'p-raj').personal.spent).toBe(8500);
+  });
+
+  it('refuses an owned property, an unaffordable one, and a non-Banker', () => {
+    expect(() =>
+      assignProperty(owned(), { propertyId: 'p01', playerId: 'p-priya', amount: 100, actorId: actor })
+    ).toThrow(/already/i);
+    expect(() =>
+      assignProperty(base(), { propertyId: 'p01', playerId: 'p-raj', amount: 99999, actorId: actor })
+    ).toThrow(/balance|limit/i);
+    expect(() =>
+      assignProperty(base(), { propertyId: 'p01', playerId: 'p-raj', amount: 1, actorId: 'p-raj' })
+    ).toThrow(/banker/i);
+  });
+
+  it('levels up, scales spend going down, and moves buildings with the property', () => {
+    let room = setPropertyLevel(owned(), { propertyId: 'p01', level: 2, amount: 2000, actorId: actor });
+    room = setPropertyLevel(room, { propertyId: 'p01', level: 1, amount: 500, actorId: actor });
+    expect(room.properties?.p01).toMatchObject({ level: 1, buildingSpend: 1000 });
+    expect(room.players['p-raj'].balance).toBe(5000);
+    room = moveProperty(room, { propertyId: 'p01', playerId: 'p-priya', actorId: actor });
+    expect(room.properties?.p01).toMatchObject({ ownerId: 'p-priya', level: 1, pricePaid: 8500 });
+    expect(room.players['p-priya'].balance).toBe(15000);
+  });
+
+  it('refuses a level that is out of range or unchanged', () => {
+    for (const level of [0, 5]) {
+      expect(() =>
+        setPropertyLevel(owned(), { propertyId: 'p01', level, amount: 0, actorId: actor })
+      ).toThrow(/level/i);
+    }
+  });
+
+  it('return clears the property and pays the refund', () => {
+    const room = returnProperty(owned(), { propertyId: 'p01', refund: 1000, actorId: actor });
+    expect(room.properties?.p01).toEqual(base().properties?.p01);
+    expect(room.players['p-raj'].balance).toBe(7500);
+  });
+
+  it('undo restores money and ownership', () => {
+    const room = undoLastTransaction(owned(), { actorId: actor });
+    expect(room.properties?.p01.ownerId).toBeUndefined();
+    expect(room.players['p-raj'].balance).toBe(15000);
+    expect(room.meta.bankBalance).toBe(100000);
+  });
+
+  it('refuses to move or return a mortgaged property', () => {
+    const room: RoomState = {
+      ...owned(),
+      mortgages: {
+        m1: {
+          id: 'm1', playerId: 'p-raj', propertyId: 'p01', propertyName: 'Mumbai',
+          principal: 1, payoffAmount: 1, active: true, createdAt: 1, clearedAt: null,
+        },
+      },
+    };
+    expect(() => moveProperty(room, { propertyId: 'p01', playerId: 'p-priya', actorId: actor })).toThrow(/mortgage/i);
+    expect(() => returnProperty(room, { propertyId: 'p01', refund: 0, actorId: actor })).toThrow(/mortgage/i);
   });
 });

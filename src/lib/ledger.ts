@@ -3,6 +3,7 @@ import type {
   Mortgage,
   Player,
   PlayerColorId,
+  Property,
   RoomState,
   Transaction,
   TransactionType,
@@ -31,6 +32,8 @@ const UNDOABLE_TYPES: ReadonlySet<TransactionType> = new Set([
   'club',
   'rest_house',
   'jail',
+  'property',
+  'building',
 ]);
 
 /**
@@ -121,7 +124,7 @@ function getTransactionsMap(room: RoomState): Record<string, Transaction> {
   return room.transactions ?? {};
 }
 
-function requireActivePlayer(
+export function requireActivePlayer(
   players: Record<string, Player>,
   playerId: string,
   roleLabel: string
@@ -136,14 +139,14 @@ function requireActivePlayer(
   return player;
 }
 
-function requireBanker(room: RoomState, actorId: string): Player {
+export function requireBanker(room: RoomState, actorId: string): Player {
   if (actorId !== room.meta.bankerId) {
     throw new LedgerError('BANKER_REQUIRED', 'Only the current Banker can perform this action.');
   }
   return requireActivePlayer(getPlayersMap(room), actorId, 'Banker');
 }
 
-function nextTimestamp(room: RoomState): number {
+export function nextTimestamp(room: RoomState): number {
   let maxTs = room.meta.createdAt ?? 0;
   for (const tx of Object.values(getTransactionsMap(room))) {
     if (tx.createdAt > maxTs) {
@@ -158,7 +161,7 @@ function nextTimestamp(room: RoomState): number {
   return Math.max(Date.now(), maxTs + 1);
 }
 
-function createTransactionRecord(params: {
+export function createTransactionRecord(params: {
   type: TransactionType;
   fromId: string;
   toId: string;
@@ -168,6 +171,8 @@ function createTransactionRecord(params: {
   note?: string;
   mortgageId?: string;
   splits?: Record<string, number>;
+  propertyId?: string;
+  propertyBefore?: Property;
   reversesTxId?: string | null;
 }): Transaction {
   const tx: Transaction = {
@@ -191,10 +196,16 @@ function createTransactionRecord(params: {
   if (params.splits) {
     tx.splits = params.splits;
   }
+  if (params.propertyId) {
+    tx.propertyId = params.propertyId;
+  }
+  if (params.propertyBefore) {
+    tx.propertyBefore = params.propertyBefore;
+  }
   return tx;
 }
 
-function assertWithinNegativeLimit(
+export function assertWithinNegativeLimit(
   player: Player,
   nextBalance: number,
   negativeLimit: number
@@ -207,7 +218,7 @@ function assertWithinNegativeLimit(
   }
 }
 
-function assertBankHasFunds(room: RoomState, amount: number): void {
+export function assertBankHasFunds(room: RoomState, amount: number): void {
   if (room.meta.bankBalance < amount) {
     throw new LedgerError(
       'BANK_INSUFFICIENT_FUNDS',
@@ -216,7 +227,7 @@ function assertBankHasFunds(room: RoomState, amount: number): void {
   }
 }
 
-function requireActiveGame(room: RoomState): void {
+export function requireActiveGame(room: RoomState): void {
   if (room.meta.status === 'ended') {
     throw new LedgerError(
       'GAME_ENDED',
@@ -1056,6 +1067,7 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
   const nextPlayers: Record<string, Player> = { ...players };
   const nextMortgages: Record<string, Mortgage> = { ...mortgages };
   let nextBankBalance = room.meta.bankBalance;
+  let nextProperties = room.properties;
   const now = nextTimestamp(room);
 
   switch (candidate.type) {
@@ -1166,6 +1178,32 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
       break;
     }
 
+    case 'property':
+    case 'building': {
+      const before = candidate.propertyBefore;
+      if (!before) {
+        throw new LedgerError('CANNOT_UNDO', 'Property details missing for this change.');
+      }
+      if (candidate.amount > 0) {
+        const bankPaid = candidate.fromId === 'BANK';
+        const player = requireActivePlayer(
+          players,
+          bankPaid ? candidate.toId : candidate.fromId,
+          'Player'
+        );
+        const delta = bankPaid ? -candidate.amount : candidate.amount;
+        if (bankPaid) {
+          assertWithinNegativeLimit(player, player.balance + delta, room.meta.negativeLimit);
+        } else {
+          assertBankHasFunds(room, candidate.amount);
+        }
+        nextPlayers[player.id] = { ...player, balance: player.balance + delta };
+        nextBankBalance -= delta;
+      }
+      nextProperties = { ...room.properties, [before.id]: before };
+      break;
+    }
+
     default:
       throw new LedgerError('CANNOT_UNDO', 'This transaction type cannot be undone.');
   }
@@ -1189,6 +1227,7 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
     },
     players: nextPlayers,
     mortgages: nextMortgages,
+    properties: nextProperties,
     transactions: {
       ...transactions,
       [candidate.id]: {

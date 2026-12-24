@@ -180,6 +180,16 @@ export function computeRoomStats(room: RoomState, playerId: string): ComputedRoo
         break;
       }
 
+      case 'property':
+      case 'building': {
+        if (tx.toId === playerId) {
+          earned += tx.amount;
+        } else if (tx.fromId === playerId) {
+          spent += tx.amount;
+        }
+        break;
+      }
+
       default:
         break;
     }
