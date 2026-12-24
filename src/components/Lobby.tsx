@@ -30,6 +30,7 @@ import {
 } from '../lib/colors';
 import { createLocalPlayerId, getRoomCodeFromUrl } from '../lib/session';
 import { QrScannerSheet } from './QrScannerSheet';
+import { defaultPropertyRows, PropertyListEditor } from './PropertyListEditor';
 import './Lobby.css';
 
 export type LobbyTab = 'join' | 'create';
@@ -170,6 +171,8 @@ export function Lobby({ activeTab: controlledTab, onTabChange, onEnterRoom }: Lo
   const [jailAmountInput, setJailAmountInput] = useState(String(DEFAULT_JAIL_AMOUNT));
   const [mortgageInterestPct, setMortgageInterestPct] = useState<0 | 10>(10);
   const [includeAssetValues, setIncludeAssetValues] = useState(false);
+  const [trackProperties, setTrackProperties] = useState(false);
+  const [propertyRows, setPropertyRows] = useState(defaultPropertyRows);
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -484,6 +487,12 @@ export function Lobby({ activeTab: controlledTab, onTabChange, onEnterRoom }: Lo
       jailAmount: jailAmount.value,
       mortgageInterestPct,
       includeAssetValues,
+      properties: trackProperties
+        ? propertyRows.map((row) => ({
+            name: row.name,
+            price: row.price === '' ? Number.NaN : Number(row.price),
+          }))
+        : undefined,
       creatorId,
     });
     setCreateLoading(false);
@@ -1107,6 +1116,38 @@ export function Lobby({ activeTab: controlledTab, onTabChange, onEnterRoom }: Lo
                 </span>
               </span>
             </label>
+          </div>
+
+          <div className="field">
+            <label className="lobby-toggle-row" htmlFor="lobby-track-properties">
+              <input
+                id="lobby-track-properties"
+                type="checkbox"
+                className="lobby-toggle-checkbox"
+                checked={trackProperties}
+                onChange={(event) => {
+                  setTrackProperties(event.target.checked);
+                  if (event.target.checked) {
+                    setIncludeAssetValues(true);
+                  }
+                }}
+                disabled={createLoading}
+              />
+              <span className="lobby-toggle-copy">
+                <span className="field-label">Track properties</span>
+                <span className="field-hint">
+                  Optional. The Banker assigns properties and houses; rent can be tagged with a
+                  property.
+                </span>
+              </span>
+            </label>
+            {trackProperties && (
+              <PropertyListEditor
+                rows={propertyRows}
+                onChange={setPropertyRows}
+                disabled={createLoading}
+              />
+            )}
           </div>
 
           {createError && (
