@@ -1,4 +1,4 @@
-import type { Property, PropertyInput, RoomState } from '../types/game';
+import type { Property, PropertyInput, RoomState, Transaction } from '../types/game';
 
 export const MAX_PROPERTIES = 60;
 export const MAX_PROPERTY_NAME_LENGTH = 40;
@@ -78,4 +78,20 @@ export function assetPrefill(
     properties: owned.reduce((sum, property) => sum + property.price, 0),
     buildings: owned.reduce((sum, property) => sum + property.buildingSpend, 0),
   };
+}
+
+/** History wording for a property or building change. */
+export function propertyChangeTitle(tx: Transaction, fromName: string, toName: string): string {
+  if (tx.type === 'building') {
+    return tx.toId === 'BANK' ? `${fromName} built` : `${toName} sold buildings`;
+  }
+  if (tx.toId === 'BANK') return `${fromName} bought from Bank`;
+  if (tx.fromId === 'BANK') return `${toName} returned to Bank`;
+  return `${fromName} → ${toName}`;
+}
+
+/** Note shown in history, with the property name on tagged rent. */
+export function noteWithProperty(room: Pick<RoomState, 'properties'>, tx: Transaction): string | null {
+  const name = tx.type === 'transfer' ? room.properties?.[tx.propertyId ?? '']?.name : undefined;
+  return [tx.note?.trim(), name].filter(Boolean).join(' · ') || null;
 }

@@ -5,6 +5,7 @@ import { applyPayment } from '../lib/ledger';
 import { getPlayerColorStyle } from '../lib/colors';
 import { computeQuickChips, formatCurrency } from '../lib/format';
 import { runRoomMutation } from '../lib/roomStore';
+import { isMortgaged, levelLabel, ownedProperties } from '../lib/propertyCatalog';
 import './TableView.css';
 
 export type PaySheetMode = 'player_pay' | 'bank_pay';
@@ -62,6 +63,7 @@ export function PaySheet({
   const [amountStr, setAmountStr] = useState<string>('');
   const [note, setNote] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [propertyId, setPropertyId] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
   const activePlayers = useMemo(
@@ -205,6 +207,15 @@ export function PaySheet({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [applyAmountKey, open, submitting]);
 
+  useEffect(() => {
+    setPropertyId('');
+  }, [open, recipientId, note]);
+
+  const rentProperties =
+    mode === 'player_pay' && room.meta.trackProperties && note.trim().toLowerCase() === 'rent'
+      ? ownedProperties(room, recipientId)
+      : [];
+
   const amount = amountStr ? Number(amountStr) : 0;
   const selectedRecipient = recipients.find((option) => option.id === recipientId) ?? null;
 
@@ -275,12 +286,14 @@ export function PaySheet({
         amount,
         actorId: me.id,
         note: trimmedNote || undefined,
+        propertyId: rentProperties.length > 0 && propertyId ? propertyId : undefined,
       })
     );
 
     setSubmitting(false);
 
     if (!result.ok) {
+      setPropertyId('');
       setError(result.error);
       return;
     }
@@ -586,6 +599,31 @@ export function PaySheet({
                 );
               })}
             </div>
+            {rentProperties.length > 0 && (
+              <select
+                className="select"
+                aria-label="Property for this rent (optional)"
+                value={propertyId}
+                onChange={(event) => {
+                  setError(null);
+                  setPropertyId(event.target.value);
+                }}
+                disabled={submitting}
+              >
+                <option value="">Which property? (optional)</option>
+                {rentProperties.map((property) => (
+                  <option key={property.id} value={property.id}>
+                    {[
+                      property.name,
+                      levelLabel(property.level),
+                      isMortgaged(room, property.id) ? 'mortgaged' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </option>
+                ))}
+              </select>
+            )}
             <input
               id="pay-note-input"
               aria-label="Note (optional)"

@@ -12,6 +12,7 @@ import {
   History,
   Home,
   KeyRound,
+  MapPinned,
   Landmark,
   Lock,
   PartyPopper,
@@ -19,6 +20,7 @@ import {
   Trophy,
   UserMinus,
 } from 'lucide-react';
+import { noteWithProperty, propertyChangeTitle } from '../lib/propertyCatalog';
 import type { Player, RoomState, Transaction } from '../types/game';
 import { getPlayerColorStyle } from '../lib/colors';
 import { formatCurrency } from '../lib/format';
@@ -49,7 +51,11 @@ interface DescribedTransaction {
   detail: string | null;
 }
 
-function describeCoreAction(tx: Transaction, players: Record<string, Player>): DescribedTransaction {
+function describeCoreAction(
+  tx: Transaction,
+  players: Record<string, Player>,
+  properties: RoomState['properties']
+): DescribedTransaction {
   const fromName = getParticipantName(players, tx.fromId);
   const toName = getParticipantName(players, tx.toId);
   const note = tx.note?.trim() || null;
@@ -58,7 +64,7 @@ function describeCoreAction(tx: Transaction, players: Record<string, Player>): D
     case 'transfer':
       return {
         title: `${fromName} paid ${toName}`,
-        detail: note,
+        detail: noteWithProperty({ properties }, tx),
       };
     case 'bank_pay':
       return {
@@ -115,6 +121,12 @@ function describeCoreAction(tx: Transaction, players: Record<string, Player>): D
         title: `${fromName} reopened the game`,
         detail: null,
       };
+    case 'property':
+    case 'building':
+      return {
+        title: propertyChangeTitle(tx, fromName, toName),
+        detail: note,
+      };
     case 'undo':
     default:
       return {
@@ -127,12 +139,13 @@ function describeCoreAction(tx: Transaction, players: Record<string, Player>): D
 function describeTransaction(
   tx: Transaction,
   players: Record<string, Player>,
-  transactions: Record<string, Transaction>
+  transactions: Record<string, Transaction>,
+  properties: RoomState['properties']
 ): DescribedTransaction {
   if (tx.type === 'undo') {
     const reversed = tx.reversesTxId != null ? transactions[tx.reversesTxId] : undefined;
     if (reversed) {
-      const reversedDesc = describeCoreAction(reversed, players);
+      const reversedDesc = describeCoreAction(reversed, players, properties);
       return {
         title: 'Undid last move',
         detail: reversedDesc.detail
@@ -145,7 +158,7 @@ function describeTransaction(
       detail: tx.note?.trim() || null,
     };
   }
-  return describeCoreAction(tx, players);
+  return describeCoreAction(tx, players, properties);
 }
 
 function renderTransactionIcon(tx: Transaction, viewerId: string) {
@@ -198,6 +211,13 @@ function renderTransactionIcon(tx: Transaction, viewerId: string) {
           aria-hidden="true"
         >
           <Home size={18} />
+        </span>
+      );
+    case 'property':
+    case 'building':
+      return (
+        <span className="history-icon history-icon--accent" aria-hidden="true">
+          <MapPinned size={18} />
         </span>
       );
     case 'jail':
@@ -342,7 +362,7 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
       ) : (
         <ul className="ledger-list">
           {sortedTransactions.map((tx) => {
-            const { title, detail } = describeTransaction(tx, players, transactions);
+            const { title, detail } = describeTransaction(tx, players, transactions, room.properties);
             const splitDelta = tx.splits?.[playerId];
             const showAmount = tx.type !== 'bankrupt' && tx.type !== 'remove' && tx.amount > 0;
             const isIncomingForMe =

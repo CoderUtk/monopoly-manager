@@ -10,6 +10,7 @@ import type { RoomState } from '../types/game';
 import { clearMortgage, issueMortgage } from '../lib/ledger';
 import { formatCurrency } from '../lib/format';
 import { runRoomMutation } from '../lib/roomStore';
+import { isMortgaged, ownedProperties } from '../lib/propertyCatalog';
 import './LedgerViews.css';
 
 export interface MortgagesViewProps {
@@ -62,6 +63,7 @@ export function MortgagesView({ room, playerId }: MortgagesViewProps) {
   });
   const [propertyName, setPropertyName] = useState('');
   const [principalInput, setPrincipalInput] = useState('');
+  const [propertyChoice, setPropertyChoice] = useState('');
   const [issuing, setIssuing] = useState(false);
   const [issueError, setIssueError] = useState<string | null>(null);
 
@@ -110,6 +112,13 @@ export function MortgagesView({ room, playerId }: MortgagesViewProps) {
 
   const isMutating = issuing || clearingId !== null;
 
+  const tracking = Boolean(room.meta.trackProperties);
+  const mortgageable = tracking
+    ? ownedProperties(room, targetPlayerId).filter((property) => !isMortgaged(room, property.id))
+    : [];
+  const chosenProperty =
+    mortgageable.find((property) => property.id === propertyChoice) ?? mortgageable[0];
+
   async function handleIssueMortgage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!isBanker || isMutating) {
@@ -117,7 +126,7 @@ export function MortgagesView({ room, playerId }: MortgagesViewProps) {
     }
 
     const trimmedProperty = propertyName.trim();
-    if (trimmedProperty.length < 1 || trimmedProperty.length > MAX_PROPERTY_NAME_LENGTH) {
+    if (!tracking && (trimmedProperty.length < 1 || trimmedProperty.length > MAX_PROPERTY_NAME_LENGTH)) {
       setIssueError(`Property name must be between 1 and ${MAX_PROPERTY_NAME_LENGTH} characters.`);
       return;
     }
@@ -138,6 +147,7 @@ export function MortgagesView({ room, playerId }: MortgagesViewProps) {
       issueMortgage(latestRoom, {
         playerId: targetPlayerId,
         propertyName: trimmedProperty,
+        propertyId: chosenProperty?.id,
         principal: parsedPrincipal,
         actorId: playerId,
       })
@@ -243,27 +253,52 @@ export function MortgagesView({ room, playerId }: MortgagesViewProps) {
                 />
               </div>
 
-              <div className="field mortgage-form-span">
-                <label className="field-label" htmlFor="mortgage-property-input">
-                  Property or card name
-                </label>
-                <input
-                  id="mortgage-property-input"
-                  type="text"
-                  className="input"
-                  maxLength={MAX_PROPERTY_NAME_LENGTH}
-                  placeholder="e.g. Mumbai or Boardwalk"
-                  value={propertyName}
-                  onChange={(event) => {
-                    setIssueError(null);
-                    setPropertyName(event.target.value);
-                  }}
-                  disabled={isMutating}
-                />
-                <span className="field-hint tabular-nums">
-                  {propertyName.trim().length}/{MAX_PROPERTY_NAME_LENGTH} characters
-                </span>
-              </div>
+              {tracking ? (
+                <div className="field mortgage-form-span">
+                  <label className="field-label" htmlFor="mortgage-property-select">
+                    Property
+                  </label>
+                  <select
+                    id="mortgage-property-select"
+                    className="select"
+                    value={chosenProperty?.id ?? ''}
+                    onChange={(event) => {
+                      setIssueError(null);
+                      setPropertyChoice(event.target.value);
+                    }}
+                    disabled={isMutating || !chosenProperty}
+                  >
+                    {!chosenProperty && <option value="">No unmortgaged properties</option>}
+                    {mortgageable.map((property) => (
+                      <option key={property.id} value={property.id}>
+                        {property.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="field mortgage-form-span">
+                  <label className="field-label" htmlFor="mortgage-property-input">
+                    Property or card name
+                  </label>
+                  <input
+                    id="mortgage-property-input"
+                    type="text"
+                    className="input"
+                    maxLength={MAX_PROPERTY_NAME_LENGTH}
+                    placeholder="e.g. Mumbai or Boardwalk"
+                    value={propertyName}
+                    onChange={(event) => {
+                      setIssueError(null);
+                      setPropertyName(event.target.value);
+                    }}
+                    disabled={isMutating}
+                  />
+                  <span className="field-hint tabular-nums">
+                    {propertyName.trim().length}/{MAX_PROPERTY_NAME_LENGTH} characters
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="mortgage-preview-row">
@@ -304,7 +339,12 @@ export function MortgagesView({ room, playerId }: MortgagesViewProps) {
             <button
               type="submit"
               className="btn btn-primary mortgage-submit-btn"
-              disabled={isMutating || activePlayers.length === 0 || isBankInsufficient}
+              disabled={
+                isMutating ||
+                activePlayers.length === 0 ||
+                isBankInsufficient ||
+                (tracking && !chosenProperty)
+              }
             >
               <PlusCircle size={18} aria-hidden="true" />
               <span>{issuing ? 'Issuing...' : 'Issue Mortgage'}</span>

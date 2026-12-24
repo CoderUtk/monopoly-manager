@@ -23,6 +23,7 @@ import {
   type EndGameAssetInput,
 } from '../lib/ledger';
 import { formatCurrency } from '../lib/format';
+import { noteWithProperty, propertyChangeTitle } from '../lib/propertyCatalog';
 import { runRoomMutation } from '../lib/roomStore';
 import './TableView.css';
 
@@ -71,6 +72,8 @@ function formatUndoSummary(tx: Transaction, room: RoomState): string {
   const fromName = getParticipantLabel(players, tx.fromId);
   const toName = getParticipantLabel(players, tx.toId);
 
+  const note = noteWithProperty(room, tx);
+
   switch (tx.type) {
     case 'pass_start':
       return `Pass Start → ${toName} · ${amount}`;
@@ -86,10 +89,13 @@ function formatUndoSummary(tx: Transaction, room: RoomState): string {
       return `Rest House · ${toName} collected ${amount}`;
     case 'jail':
       return `Jail fine · ${fromName} → Bank · ${amount}`;
+    case 'property':
+    case 'building':
+      return `${propertyChangeTitle(tx, fromName, toName)} · ${tx.note ?? ''}${tx.amount > 0 ? ` · ${amount}` : ''}`;
     case 'transfer':
     default:
-      return tx.note
-        ? `${fromName} → ${toName} · ${amount} (${tx.note})`
+      return note
+        ? `${fromName} → ${toName} · ${amount} (${note})`
         : `${fromName} → ${toName} · ${amount}`;
   }
 }
