@@ -44,7 +44,7 @@ function makeBaseRoom(overrides?: Partial<{
 
 function makeStartedRoom(room: RoomState, bankerId = 'p-creator', actorId = bankerId): RoomState {
   const withBanker = selectLobbyBanker(room, { bankerId, actorId });
-  return startGame(withBanker, { actorId });
+  return startGame(withBanker, { actorId: withBanker.meta.creatorId });
 }
 
 function makeRoomWithPlayers(bankerId = 'p-creator'): RoomState {
@@ -163,11 +163,11 @@ describe('lobby, 4-player cap, and non-creator banker start', () => {
       joinOrReclaimPlayer(room, { playerId: 'p-5', name: 'Meera' })
     ).toThrow(LedgerError);
 
-    // Non-creator p-2 selects p-3 as Banker and starts the game
+    // Non-creator p-2 selects p-3 as Banker; only the creator starts the game
     room = selectLobbyBanker(room, { bankerId: 'p-3', actorId: 'p-2' });
     expect(room.meta.bankerId).toBe('p-3');
 
-    const started = startGame(room, { actorId: 'p-2' });
+    const started = startGame(room, { actorId: 'p-creator' });
     expect(started.meta.status).toBe('active');
     expect(started.meta.bankerId).toBe('p-3');
 
@@ -182,9 +182,9 @@ describe('lobby, 4-player cap, and non-creator banker start', () => {
     let room = makeBaseRoom();
     room = joinOrReclaimPlayer(room, { playerId: 'p-raj', name: 'Raj' }).room;
 
-    expect(() => startGame(room, { actorId: 'p-raj' })).toThrow(LedgerError);
+    expect(() => startGame(room, { actorId: 'p-creator' })).toThrow(/Banker/);
 
-    const started = startGame(room, { actorId: 'p-raj', bankerId: 'p-raj' });
+    const started = startGame(room, { actorId: 'p-creator', bankerId: 'p-raj' });
     expect(started.meta.status).toBe('active');
     expect(started.meta.bankerId).toBe('p-raj');
 

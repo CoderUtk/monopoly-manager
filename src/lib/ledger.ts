@@ -471,6 +471,9 @@ export function startGame(
   }
   const players = getPlayersMap(room);
   requireActivePlayer(players, input.actorId, 'Actor');
+  if (input.actorId !== room.meta.creatorId) {
+    throw new LedgerError('CREATOR_REQUIRED', 'Only the room creator can start the game.');
+  }
   const chosenBankerId = input.bankerId?.trim() || room.meta.bankerId;
   if (!chosenBankerId) {
     throw new LedgerError('BANKER_REQUIRED', 'Choose a Banker before starting the game.');
@@ -1220,20 +1223,21 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
         throw new LedgerError('CANNOT_UNDO', 'Property details missing for this change.');
       }
       if (candidate.amount > 0) {
-        const bankPaid = candidate.fromId === 'BANK';
-        const player = requireActivePlayer(
-          players,
-          bankPaid ? candidate.toId : candidate.fromId,
-          'Player'
-        );
-        const delta = bankPaid ? -candidate.amount : candidate.amount;
-        if (bankPaid) {
-          assertWithinNegativeLimit(player, player.balance + delta, room.meta.negativeLimit);
-        } else {
+        // Money goes back the way it came: out of whoever received it, into whoever paid.
+        if (candidate.toId === 'BANK') {
           assertBankHasFunds(room, candidate.amount);
+          nextBankBalance -= candidate.amount;
+        } else {
+          const payee = requireActivePlayer(players, candidate.toId, 'Player');
+          assertWithinNegativeLimit(payee, payee.balance - candidate.amount, room.meta.negativeLimit);
+          nextPlayers[payee.id] = { ...payee, balance: payee.balance - candidate.amount };
         }
-        nextPlayers[player.id] = { ...player, balance: player.balance + delta };
-        nextBankBalance -= delta;
+        if (candidate.fromId === 'BANK') {
+          nextBankBalance += candidate.amount;
+        } else {
+          const payer = requireActivePlayer(players, candidate.fromId, 'Player');
+          nextPlayers[payer.id] = { ...payer, balance: payer.balance + candidate.amount };
+        }
       }
       nextProperties = { ...room.properties, [before.id]: before };
       break;

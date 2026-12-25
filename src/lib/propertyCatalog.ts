@@ -93,7 +93,18 @@ export function propertyChangeTitle(tx: Transaction, fromName: string, toName: s
   }
   if (tx.toId === 'BANK') return `${fromName} bought from Bank`;
   if (tx.fromId === 'BANK') return `${toName} returned to Bank`;
-  return `${fromName} → ${toName}`;
+  return tx.amount > 0 ? `${fromName} bought from ${toName}` : `${fromName} → ${toName}`;
+}
+
+/** Pre-filled Return to Bank amount: list price plus half of what went into buildings. */
+export function returnRefund(property: Property): number {
+  return property.price + Math.floor(property.buildingSpend / 2);
+}
+
+/** Pre-filled refund for selling down to `level`: half of the spend being removed. */
+export function saleRefund(property: Property, level: number): number {
+  const kept = property.level > 0 ? Math.round((property.buildingSpend * level) / property.level) : 0;
+  return Math.floor((property.buildingSpend - kept) / 2);
 }
 
 /** Note shown in history, with the property name on tagged rent. */

@@ -30,7 +30,7 @@ function setupStartedRoom() {
   room = joinOrReclaimPlayer(room, { playerId: 'p-2', name: 'Rohan', color: 'blue' }).room;
   room = joinOrReclaimPlayer(room, { playerId: 'p-3', name: 'Priya', color: 'green' }).room;
   room = selectLobbyBanker(room, { bankerId: 'p-2', actorId: 'p-2' });
-  return startGame(room, { actorId: 'p-2' });
+  return startGame(room, { actorId: 'p-1' });
 }
 
 describe('computeRoomStats', () => {

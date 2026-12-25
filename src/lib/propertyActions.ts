@@ -11,9 +11,9 @@ import {
 } from './ledger';
 import { HOTEL_LEVEL, isMortgaged, levelLabel, unownedProperty } from './propertyCatalog';
 
-function requireProperty(room: RoomState, propertyId: string, actorId: string): Property {
+/** Who may act is decided by each action: players act for themselves, the Banker for anyone. */
+function requireProperty(room: RoomState, propertyId: string): Property {
   requireActiveGame(room);
-  requireBanker(room, actorId);
   const property = room.properties?.[propertyId];
   if (!property) {
     throw new LedgerError('PROPERTY_NOT_FOUND', 'That property could not be found.');
@@ -40,7 +40,7 @@ function assertAmount(amount: number): void {
   }
 }
 
-/** Move money between one player and the Bank, record the change, store the new property. */
+/** Move money from `fromId` to `toId` (player or Bank), record the change, store the new property. */
 function commitChange(
   room: RoomState,
   change: {
@@ -59,16 +59,20 @@ function commitChange(
   let bankBalance = room.meta.bankBalance;
 
   if (amount > 0) {
-    const bankPays = fromId === 'BANK';
-    const player = requireActivePlayer(players, bankPays ? toId : fromId, 'Player');
-    if (bankPays) {
+    if (fromId === 'BANK') {
       assertBankHasFunds(room, amount);
+      bankBalance -= amount;
     } else {
-      assertWithinNegativeLimit(player, player.balance - amount, room.meta.negativeLimit);
+      const payer = requireActivePlayer(players, fromId, 'Player');
+      assertWithinNegativeLimit(payer, payer.balance - amount, room.meta.negativeLimit);
+      players = { ...players, [payer.id]: { ...payer, balance: payer.balance - amount } };
     }
-    const delta = bankPays ? amount : -amount;
-    players = { ...players, [player.id]: { ...player, balance: player.balance + delta } };
-    bankBalance -= delta;
+    if (toId === 'BANK') {
+      bankBalance += amount;
+    } else {
+      const payee = requireActivePlayer(players, toId, 'Player');
+      players = { ...players, [payee.id]: { ...payee, balance: payee.balance + amount } };
+    }
   }
 
   const tx = createTransactionRecord({
@@ -92,16 +96,21 @@ function commitChange(
   };
 }
 
-/** Bank sells an unowned property to a player. */
+/** Bank sells an unowned property. A player may buy for themselves at the list price. */
 export function assignProperty(
   room: RoomState,
   input: { propertyId: string; playerId: string; amount: number; actorId: string }
 ): RoomState {
-  const before = requireProperty(room, input.propertyId, input.actorId);
+  const before = requireProperty(room, input.propertyId);
+  const selfBuy = input.actorId !== room.meta.bankerId && input.playerId === input.actorId;
+  if (!selfBuy) requireBanker(room, input.actorId);
   if (before.ownerId) {
     throw new LedgerError('PROPERTY_OWNED', `${before.name} already has an owner.`);
   }
   assertAmount(input.amount);
+  if (selfBuy && input.amount !== before.price) {
+    throw new LedgerError('INVALID_AMOUNT', `${before.name} sells at its list price. Ask the Banker for another.`);
+  }
   const player = requireActivePlayer(room.players, input.playerId, 'Player');
   return commitChange(room, {
     type: 'property',
@@ -115,12 +124,15 @@ export function assignProperty(
   });
 }
 
-/** Change owner between players; they settle any money through Pay. */
+/** Change owner between players. With an amount, the new owner pays the old one. */
 export function moveProperty(
   room: RoomState,
-  input: { propertyId: string; playerId: string; actorId: string }
+  input: { propertyId: string; playerId: string; amount?: number; actorId: string }
 ): RoomState {
-  const before = requireProperty(room, input.propertyId, input.actorId);
+  const before = requireProperty(room, input.propertyId);
+  requireBanker(room, input.actorId);
+  const amount = input.amount ?? 0;
+  assertAmount(amount);
   const ownerId = requireOwner(before);
   requireClear(room, before);
   const player = requireActivePlayer(room.players, input.playerId, 'Player');
@@ -129,12 +141,13 @@ export function moveProperty(
   }
   return commitChange(room, {
     type: 'property',
-    fromId: ownerId,
-    toId: player.id,
-    amount: 0,
+    // `fromId` is the payer when money changes hands, otherwise the old owner.
+    fromId: amount > 0 ? player.id : ownerId,
+    toId: amount > 0 ? ownerId : player.id,
+    amount,
     actorId: input.actorId,
     before,
-    after: { ...before, ownerId: player.id },
+    after: { ...before, ownerId: player.id, ...(amount > 0 ? { pricePaid: amount } : {}) },
     note: before.name,
   });
 }
@@ -143,7 +156,8 @@ export function returnProperty(
   room: RoomState,
   input: { propertyId: string; refund: number; actorId: string }
 ): RoomState {
-  const before = requireProperty(room, input.propertyId, input.actorId);
+  const before = requireProperty(room, input.propertyId);
+  requireBanker(room, input.actorId);
   const ownerId = requireOwner(before);
   requireClear(room, before);
   assertAmount(input.refund);
@@ -159,12 +173,12 @@ export function returnProperty(
   });
 }
 
-/** Buy (level up) or sell (level down) houses and hotel. */
+/** Buy (level up) or sell (level down) houses and hotel. Owners may only buy. */
 export function setPropertyLevel(
   room: RoomState,
   input: { propertyId: string; level: number; amount: number; actorId: string }
 ): RoomState {
-  const before = requireProperty(room, input.propertyId, input.actorId);
+  const before = requireProperty(room, input.propertyId);
   const ownerId = requireOwner(before);
   const { level } = input;
   if (!Number.isInteger(level) || level < 0 || level > HOTEL_LEVEL || level === before.level) {
@@ -172,6 +186,17 @@ export function setPropertyLevel(
   }
   assertAmount(input.amount);
   const up = level > before.level;
+  const byOwner = input.actorId !== room.meta.bankerId;
+  if (!byOwner || input.actorId !== ownerId || !up) requireBanker(room, input.actorId);
+  if (up && before.color === 'white') {
+    throw new LedgerError('INVALID_LEVEL', 'White properties cannot have buildings.');
+  }
+  if (byOwner) {
+    requireClear(room, before);
+    if (input.amount === 0) {
+      throw new LedgerError('INVALID_AMOUNT', 'Enter what the building costs.');
+    }
+  }
   return commitChange(room, {
     type: 'building',
     fromId: up ? ownerId : 'BANK',

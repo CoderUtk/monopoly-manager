@@ -1,12 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { AlertTriangle, ChevronDown, MapPinned } from 'lucide-react';
-import type { Player, Property, RoomState } from '../types/game';
-import {
-  assignProperty,
-  moveProperty,
-  returnProperty,
-  setPropertyLevel,
-} from '../lib/propertyActions';
+import { AlertTriangle, ChevronDown, Home, Hotel, MapPinned } from 'lucide-react';
+import type { RoomState } from '../types/game';
+import { assignProperty } from '../lib/propertyActions';
 import {
   comboPartners,
   hasDoubleRent,
@@ -19,12 +14,29 @@ import {
 } from '../lib/propertyCatalog';
 import { formatCurrency } from '../lib/format';
 import { runRoomMutation } from '../lib/roomStore';
+import { AmountField, BuildControls, PropertyControls, type Run } from './PropertyControls';
 import { propertyTint } from './propertyTint';
 import './LedgerViews.css';
 
-type Run = (rowId: string, mutator: (room: RoomState) => RoomState) => Promise<boolean>;
-
-const digits = (value: string) => value.replace(/\D/g, '').slice(0, 8);
+/** Small houses, or one hotel, like the pieces on the board. */
+function Buildings({ level }: { level: number }) {
+  if (level === 0) return null;
+  const label = levelLabel(level);
+  return (
+    <span
+      className={level === HOTEL_LEVEL ? 'property-buildings property-buildings--hotel' : 'property-buildings'}
+      role="img"
+      aria-label={label}
+      title={label}
+    >
+      {level === HOTEL_LEVEL ? (
+        <Hotel size={18} aria-hidden="true" />
+      ) : (
+        Array.from({ length: level }, (_, i) => <Home key={i} size={14} aria-hidden="true" />)
+      )}
+    </span>
+  );
+}
 
 function RowError({ message }: { message: string | null }) {
   if (!message) return null;
@@ -32,163 +44,6 @@ function RowError({ message }: { message: string | null }) {
     <div className="ledger-inline-alert" role="alert">
       <AlertTriangle size={15} aria-hidden="true" />
       <span>{message}</span>
-    </div>
-  );
-}
-
-function AmountField({
-  id,
-  label,
-  value,
-  onChange,
-  disabled,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  disabled: boolean;
-}) {
-  return (
-    <div className="field">
-      <label className="field-label" htmlFor={id}>
-        {label}
-      </label>
-      <input
-        id={id}
-        type="text"
-        inputMode="numeric"
-        className="input tabular-nums"
-        placeholder="0"
-        value={value}
-        onChange={(event) => onChange(digits(event.target.value))}
-        disabled={disabled}
-      />
-    </div>
-  );
-}
-
-function PropertyControls({
-  property,
-  others,
-  actorId,
-  busy,
-  run,
-}: {
-  property: Property;
-  others: Player[];
-  actorId: string;
-  busy: boolean;
-  run: Run;
-}) {
-  const [targetId, setTargetId] = useState('');
-  const [level, setLevel] = useState(Math.min(property.level + 1, HOTEL_LEVEL));
-  const [buildAmount, setBuildAmount] = useState('');
-  const [refund, setRefund] = useState('');
-  const target = targetId || others[0]?.id || '';
-  const levels = Array.from({ length: HOTEL_LEVEL + 1 }, (_, i) => i).filter(
-    (i) => i !== property.level
-  );
-  const nextLevel = level === property.level ? levels[0] : level;
-  const propertyId = property.id;
-
-  return (
-    <div className="stack-sm">
-      <div className="mortgage-form-grid">
-        <div className="field">
-          <label className="field-label" htmlFor={`level-${propertyId}`}>
-            Buildings
-          </label>
-          <select
-            id={`level-${propertyId}`}
-            className="select"
-            value={nextLevel}
-            onChange={(event) => setLevel(Number(event.target.value))}
-            disabled={busy}
-          >
-            {levels.map((i) => (
-              <option key={i} value={i}>
-                {levelLabel(i) || 'No buildings'}
-              </option>
-            ))}
-          </select>
-        </div>
-        <AmountField
-          id={`build-${propertyId}`}
-          label={nextLevel > property.level ? 'Cost to player' : 'Refund to player'}
-          value={buildAmount}
-          onChange={setBuildAmount}
-          disabled={busy}
-        />
-      </div>
-      <button
-        type="button"
-        className="btn btn-secondary"
-        disabled={busy}
-        onClick={async () => {
-          const ok = await run(propertyId, (room) =>
-            setPropertyLevel(room, {
-              propertyId,
-              level: nextLevel,
-              amount: Number(buildAmount),
-              actorId,
-            })
-          );
-          if (ok) setBuildAmount('');
-        }}
-      >
-        Set buildings
-      </button>
-
-      {others.length > 0 && (
-        <div className="row-wrap">
-          <select
-            className="select"
-            aria-label={`Move ${property.name} to`}
-            value={target}
-            onChange={(event) => setTargetId(event.target.value)}
-            disabled={busy}
-          >
-            {others.map((player) => (
-              <option key={player.id} value={player.id}>
-                {player.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={busy}
-            onClick={() =>
-              void run(propertyId, (room) =>
-                moveProperty(room, { propertyId, playerId: target, actorId })
-              )
-            }
-          >
-            Move (no money)
-          </button>
-        </div>
-      )}
-
-      <AmountField
-        id={`refund-${propertyId}`}
-        label="Bank pays on return"
-        value={refund}
-        onChange={setRefund}
-        disabled={busy}
-      />
-      <button
-        type="button"
-        className="btn btn-ghost"
-        disabled={busy}
-        onClick={() =>
-          void run(propertyId, (room) =>
-            returnProperty(room, { propertyId, refund: Number(refund), actorId })
-          )
-        }
-      >
-        Return to Bank
-      </button>
     </div>
   );
 }
@@ -207,11 +62,15 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
     .filter((player) => player.status === 'active')
     .sort((a, b) => a.joinedAt - b.joinedAt || a.id.localeCompare(b.id));
   const isBanker = status === 'active' && playerId === bankerId;
+  const isPlayer =
+    status === 'active' && !isBanker && activePlayers.some((player) => player.id === playerId);
   const unowned = sortedProperties(room).filter((property) => !property.ownerId);
   // No preselection: a stray or repeated tap must not charge anyone.
   const chosen = unowned.find((property) => property.id === propertyChoice);
-  const buyerId = activePlayers.some((player) => player.id === buyerChoice) ? buyerChoice : '';
-  const priceValue = price ?? (chosen ? String(chosen.price) : '');
+  // The Banker picks who and how much; a player buys for themselves at the list price.
+  const chosenBuyer = activePlayers.some((player) => player.id === buyerChoice) ? buyerChoice : '';
+  const buyerId = isBanker ? chosenBuyer : playerId;
+  const priceValue = (isBanker ? price : null) ?? (chosen ? String(chosen.price) : '');
   const errorFor = (rowId: string) => (error?.rowId === rowId ? error.message : null);
 
   const run: Run = async (rowId, mutator) => {
@@ -252,11 +111,11 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
         </section>
       )}
 
-      {isBanker && unowned.length > 0 && (
-        <section className="panel stack-md" aria-label="Assign property">
+      {(isBanker || isPlayer) && unowned.length > 0 && (
+        <section className="panel stack-md" aria-label={isBanker ? 'Assign property' : 'Buy a property'}>
           <div className="row">
             <MapPinned size={20} aria-hidden="true" />
-            <h2>Assign property</h2>
+            <h2>{isBanker ? 'Assign property' : 'Buy a property'}</h2>
           </div>
           <form className="stack-md" onSubmit={handleAssign} noValidate>
             <div className="mortgage-form-grid">
@@ -283,36 +142,44 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                   ))}
                 </select>
               </div>
-              <div className="field">
-                <label className="field-label" htmlFor="assign-player">
-                  Player
-                </label>
-                <select
-                  id="assign-player"
-                  className="select"
-                  value={buyerId}
-                  onChange={(event) => setBuyerChoice(event.target.value)}
-                  disabled={busy}
-                >
-                  <option value="">Choose player</option>
-                  {activePlayers.map((player) => (
-                    <option key={player.id} value={player.id}>
-                      {player.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <AmountField
-                id="assign-price"
-                label={`Price paid to Bank (${currencySymbol})`}
-                value={priceValue}
-                onChange={setPrice}
-                disabled={busy}
-              />
+              {isBanker && (
+                <>
+                  <div className="field">
+                    <label className="field-label" htmlFor="assign-player">
+                      Player
+                    </label>
+                    <select
+                      id="assign-player"
+                      className="select"
+                      value={buyerId}
+                      onChange={(event) => setBuyerChoice(event.target.value)}
+                      disabled={busy}
+                    >
+                      <option value="">Choose player</option>
+                      {activePlayers.map((player) => (
+                        <option key={player.id} value={player.id}>
+                          {player.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <AmountField
+                    id="assign-price"
+                    label={`Price paid to Bank (${currencySymbol})`}
+                    value={priceValue}
+                    onChange={setPrice}
+                    disabled={busy}
+                  />
+                </>
+              )}
             </div>
             <RowError message={errorFor('assign')} />
             <button type="submit" className="btn btn-primary" disabled={busy || !chosen || !buyerId}>
-              Assign
+              {isBanker
+                ? 'Assign'
+                : chosen
+                  ? `Buy ${chosen.name} for ${money(chosen.price)}`
+                  : 'Buy'}
             </button>
           </form>
         </section>
@@ -327,7 +194,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
               <h2>{owner.id === playerId ? `${owner.name} (You)` : owner.name}</h2>
               <span className="pill tabular-nums">{owned.length}</span>
             </div>
-            <ul className="ledger-list">
+            <ul className="ledger-list property-grid">
               {owned.map((property) => {
                 const tint = propertyTint(property.color);
                 const partners = comboPartners(room, property.id);
@@ -343,9 +210,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                       <span className="mortgage-property-name">{property.name}</span>
                       <div className="mortgage-owner-row">
                         <span className="tabular-nums">{money(property.price)}</span>
-                        {property.level > 0 && (
-                          <span className="pill">{levelLabel(property.level)}</span>
-                        )}
+                        <Buildings level={property.level} />
                         {hasDoubleRent(room, property.id) && (
                           <span className="pill pill-accent">2× rent</span>
                         )}
@@ -376,9 +241,30 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                         actorId={playerId}
                         busy={busy}
                         run={run}
+                        money={money}
                       />
                     </details>
                   )}
+                  {isPlayer &&
+                    owner.id === playerId &&
+                    property.color !== 'white' &&
+                    property.level < HOTEL_LEVEL &&
+                    !isMortgaged(room, property.id) && (
+                      <details>
+                        <summary className="ledger-details-summary">
+                          <span>Build</span>
+                          <ChevronDown size={16} aria-hidden="true" />
+                        </summary>
+                        <BuildControls
+                          key={`${property.id}-${property.level}`}
+                          property={property}
+                          actorId={playerId}
+                          busy={busy}
+                          run={run}
+                          money={money}
+                        />
+                      </details>
+                    )}
                   <RowError message={errorFor(property.id)} />
                 </li>
                 );
@@ -393,7 +279,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
           <h2>With the Bank</h2>
           <span className="pill tabular-nums">{unowned.length}</span>
         </div>
-        <ul className="ledger-list">
+        <ul className="ledger-list property-grid">
           {unowned.map((property) => {
             const tint = propertyTint(property.color);
             return (
@@ -401,10 +287,10 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                 key={property.id}
                 style={tint.style}
                 title={tint.title}
-                className={`row-between ${tint.className}`}
+                className={`mortgage-title-group ${tint.className}`}
               >
-                <span>{property.name}</span>
-                <span className="text-muted tabular-nums">{money(property.price)}</span>
+                <span className="mortgage-property-name">{property.name}</span>
+                <span className="text-sm text-muted tabular-nums">{money(property.price)}</span>
               </li>
             );
           })}

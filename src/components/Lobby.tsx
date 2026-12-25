@@ -162,8 +162,8 @@ export function Lobby({ activeTab: controlledTab, onTabChange, onEnterRoom }: Lo
   const [customCurrency, setCustomCurrency] = useState('');
   const [startingCashInput, setStartingCashInput] = useState('15000');
   const [bankStartingCashInput, setBankStartingCashInput] = useState('100000');
-  const [negativeLimitInput, setNegativeLimitInput] = useState('5000');
-  const [passStartInput, setPassStartInput] = useState('2000');
+  const [negativeLimitInput, setNegativeLimitInput] = useState('2000');
+  const [passStartInput, setPassStartInput] = useState('1500');
   const [clubAmountInput, setClubAmountInput] = useState(String(DEFAULT_CLUB_AMOUNT));
   const [restHouseAmountInput, setRestHouseAmountInput] = useState(
     String(DEFAULT_REST_HOUSE_AMOUNT)

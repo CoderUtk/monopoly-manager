@@ -115,6 +115,7 @@ export function TableView({
   const otherActiveCount = activePlayers.filter((p) => p.id !== me.id).length;
 
   const selectedBanker = activePlayers.find((player) => player.id === bankerId) ?? null;
+  const creatorName = room.players?.[room.meta.creatorId]?.name ?? 'the room creator';
 
   async function handleConfirmShortcut() {
     if (!pendingShortcut || shortcutBusy) {
@@ -181,8 +182,10 @@ export function TableView({
             <div className="stack-xs">
               <h1>Waiting for players</h1>
               <p className="text-sm text-muted">
-                Wait for players to join (max {MAX_PLAYERS}), choose any player as Banker, then
-                start the game.
+                Wait for players to join (max {MAX_PLAYERS}) and choose any player as Banker.
+                {me.id === room.meta.creatorId
+                  ? ' Then start the game.'
+                  : ` ${creatorName} starts the game.`}
               </p>
             </div>
             <span className="pill pill-accent tabular-nums">
@@ -250,15 +253,21 @@ export function TableView({
             </div>
           )}
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={lobbyBusy !== null || !selectedBanker}
-            onClick={handleStartGame}
-          >
-            <Play size={18} aria-hidden="true" />
-            <span>{lobbyBusy === 'start' ? 'Starting game...' : 'Start game'}</span>
-          </button>
+          {me.id === room.meta.creatorId ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={lobbyBusy !== null || !selectedBanker}
+              onClick={handleStartGame}
+            >
+              <Play size={18} aria-hidden="true" />
+              <span>{lobbyBusy === 'start' ? 'Starting game...' : 'Start game'}</span>
+            </button>
+          ) : (
+            <p className="text-sm text-muted" role="status">
+              Waiting for {creatorName} to start the game.
+            </p>
+          )}
         </section>
       </div>
     );
