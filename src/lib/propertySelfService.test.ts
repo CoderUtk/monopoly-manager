@@ -8,7 +8,14 @@ import {
   issueMortgage,
 } from './ledger';
 import { assignProperty, moveProperty, setPropertyLevel } from './propertyActions';
-import { DEFAULT_PROPERTIES, propertyChangeTitle, returnRefund, saleRefund } from './propertyCatalog';
+import {
+  canBuild,
+  DEFAULT_PROPERTIES,
+  HOTEL_LEVEL,
+  propertyChangeTitle,
+  returnRefund,
+  saleRefund,
+} from './propertyCatalog';
 import { computeRoomStats } from './stats';
 import type { RoomState } from '../types/game';
 
@@ -201,5 +208,17 @@ describe('an inactive Banker', () => {
       players: { ...owned.players, [banker]: { ...owned.players[banker], status: 'removed' as const } },
     };
     expect(() => build(gone, { actorId: banker })).toThrow(/active/i);
+  });
+});
+
+describe('canBuild', () => {
+  const property = (room: RoomState) => Object.values(room.properties!).find((p) => p.ownerId === raj)!;
+
+  it('allows an owned colour property below hotel, with no mortgage', () => {
+    const owned = buy(start());
+    expect(canBuild(owned, property(owned))).toBe(true);
+    expect(canBuild(owned, { ...property(owned), level: HOTEL_LEVEL })).toBe(false);
+    expect(canBuild(owned, { ...property(owned), color: 'white' })).toBe(false);
+    expect(canBuild(owned, { ...property(owned), ownerId: undefined })).toBe(false);
   });
 });

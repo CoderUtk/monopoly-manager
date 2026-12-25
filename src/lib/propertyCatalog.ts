@@ -66,6 +66,16 @@ export function unownedProperty({ ownerId, pricePaid, ...deed }: Property): Prop
   return { ...deed, level: 0, buildingSpend: 0 };
 }
 
+/** Whether the owner may add houses or a hotel: colour property, below hotel, no mortgage. */
+export function canBuild(room: RoomState, property: Property): boolean {
+  return (
+    Boolean(property.ownerId) &&
+    property.color !== 'white' &&
+    property.level < HOTEL_LEVEL &&
+    !isMortgaged(room, property.id)
+  );
+}
+
 export function sortedProperties(room: RoomState): Property[] {
   return Object.values(room.properties ?? {}).sort((a, b) => a.id.localeCompare(b.id));
 }

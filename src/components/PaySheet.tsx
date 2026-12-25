@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { AlertTriangle, Delete, Landmark, Send, X } from 'lucide-react';
 import type { Player, RoomState } from '../types/game';
 import { applyPayment } from '../lib/ledger';
+import { assignProperty, setPropertyLevel } from '../lib/propertyActions';
+import { BankPurchase, purchaseTarget, type Purchase } from './BankPurchase';
 import { getPlayerColorStyle } from '../lib/colors';
 import { computeQuickChips, formatCurrency } from '../lib/format';
 import { runRoomMutation } from '../lib/roomStore';
@@ -65,6 +67,7 @@ export function PaySheet({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [propertyId, setPropertyId] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const [purchase, setPurchase] = useState<Purchase | null>(null);
 
   const activePlayers = useMemo(
     () =>
@@ -211,12 +214,26 @@ export function PaySheet({
     setPropertyId('');
   }, [open, recipientId, note]);
 
+  useEffect(() => {
+    setPurchase(null);
+  }, [open, recipientId]);
+
   const rentProperties =
     mode === 'player_pay' && room.meta.trackProperties && note.trim().toLowerCase() === 'rent'
       ? ownedProperties(room, recipientId)
       : [];
 
-  const amount = amountStr ? Number(amountStr) : 0;
+  const canPurchase =
+    mode === 'player_pay' &&
+    recipientId === 'BANK' &&
+    Boolean(room.meta.trackProperties) &&
+    me.status === 'active';
+  const activePurchase = canPurchase ? purchase : null;
+  const target = purchaseTarget(room, me.id, activePurchase);
+  // Buying is always at the list price; building cost is typed from the title card.
+  const fixedAmount = activePurchase?.kind === 'buy';
+  const amount = fixedAmount ? (target?.price ?? 0) : amountStr ? Number(amountStr) : 0;
+  const buildLevel = Math.max(activePurchase?.level ?? 0, (target?.level ?? 0) + 1);
   const selectedRecipient = recipients.find((option) => option.id === recipientId) ?? null;
 
   const { currencySymbol, currencyLocale, negativeLimit, bankBalance } = room.meta;
@@ -240,7 +257,8 @@ export function PaySheet({
     Number.isInteger(amount) &&
     amount > 0 &&
     !isOverdraft &&
-    !isBankInsufficient;
+    !isBankInsufficient &&
+    (!activePurchase || Boolean(target));
 
   function handleAddChip(chipValue: number) {
     if (submitting) {
@@ -278,8 +296,14 @@ export function PaySheet({
     setError(null);
 
     const trimmedNote = note.trim();
-    const result = await runRoomMutation(room.meta.code, (latestRoom) =>
-      applyPayment(latestRoom, {
+    const result = await runRoomMutation(room.meta.code, (latestRoom) => {
+      if (activePurchase && target) {
+        const change = { propertyId: target.id, amount, actorId: me.id };
+        return activePurchase.kind === 'buy'
+          ? assignProperty(latestRoom, { ...change, playerId: me.id })
+          : setPropertyLevel(latestRoom, { ...change, level: buildLevel });
+      }
+      return applyPayment(latestRoom, {
         type: mode === 'bank_pay' ? 'bank_pay' : 'transfer',
         fromId: mode === 'bank_pay' ? 'BANK' : me.id,
         toId: selectedRecipient.id,
@@ -287,8 +311,8 @@ export function PaySheet({
         actorId: me.id,
         note: trimmedNote || undefined,
         propertyId: propertyId || undefined,
-      })
-    );
+      });
+    });
 
     setSubmitting(false);
 
@@ -384,6 +408,21 @@ export function PaySheet({
             </div>
           </div>
 
+          {canPurchase && (
+            <BankPurchase
+              room={room}
+              playerId={me.id}
+              purchase={purchase}
+              level={buildLevel}
+              disabled={submitting}
+              onChange={(next) => {
+                setError(null);
+                setAmountStr('');
+                setPurchase(next);
+              }}
+            />
+          )}
+
           <div className="pay-amount-bar">
             <div className="stack-xs">
               <span className="text-xs text-muted">Amount</span>
@@ -398,14 +437,16 @@ export function PaySheet({
                 {formattedAmount}
               </output>
             </div>
-            <button
-              type="button"
-              className="pay-clear-btn"
-              onClick={handleClear}
-              disabled={submitting || amount === 0}
-            >
-              Clear
-            </button>
+            {!fixedAmount && (
+              <button
+                type="button"
+                className="pay-clear-btn"
+                onClick={handleClear}
+                disabled={submitting || amount === 0}
+              >
+                Clear
+              </button>
+            )}
           </div>
 
           <div className="pay-preview-list" aria-live="polite">
@@ -482,42 +523,46 @@ export function PaySheet({
             )}
           </div>
 
-          <div className="pay-chip-row" aria-label="Quick add amounts">
-            {quickChips.map((chipValue) => (
-              <button
-                key={chipValue}
-                type="button"
-                className="pay-chip tabular-nums"
-                disabled={submitting}
-                onClick={() => handleAddChip(chipValue)}
-              >
-                +{formatCurrency(chipValue, currencySymbol, currencyLocale)}
-              </button>
-            ))}
-          </div>
+          {!fixedAmount && (
+            <>
+              <div className="pay-chip-row" aria-label="Quick add amounts">
+                {quickChips.map((chipValue) => (
+                  <button
+                    key={chipValue}
+                    type="button"
+                    className="pay-chip tabular-nums"
+                    disabled={submitting}
+                    onClick={() => handleAddChip(chipValue)}
+                  >
+                    +{formatCurrency(chipValue, currencySymbol, currencyLocale)}
+                  </button>
+                ))}
+              </div>
 
-          <div className="pay-keypad" role="group" aria-label="Amount keypad">
-            {KEYPAD_DIGITS.map((key) => (
-              <button
-                key={key}
-                type="button"
-                className="pay-key tabular-nums"
-                disabled={submitting}
-                onClick={() => applyAmountKey(key)}
-              >
-                {key}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="pay-key"
-              disabled={submitting || amountStr.length === 0}
-              onClick={() => applyAmountKey('Backspace')}
-              aria-label="Backspace"
-            >
-              <Delete size={20} aria-hidden="true" />
-            </button>
-          </div>
+              <div className="pay-keypad" role="group" aria-label="Amount keypad">
+                {KEYPAD_DIGITS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="pay-key tabular-nums"
+                    disabled={submitting}
+                    onClick={() => applyAmountKey(key)}
+                  >
+                    {key}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="pay-key"
+                  disabled={submitting || amountStr.length === 0}
+                  onClick={() => applyAmountKey('Backspace')}
+                  aria-label="Backspace"
+                >
+                  <Delete size={20} aria-hidden="true" />
+                </button>
+              </div>
+            </>
+          )}
 
           <div className="pay-status-slot" aria-live="polite">
             {!isBankerAuthorized ? (
@@ -579,74 +624,84 @@ export function PaySheet({
         </div>
 
         <div className="pay-sheet-footer stack-sm">
-          <div className="pay-note-group stack-xs">
-            <div className="pay-comment-chips" role="group" aria-label="Quick comment shortcuts">
-              {noteShortcuts.map((preset) => {
-                const isActiveNote = note.trim().toLowerCase() === preset.toLowerCase();
-                return (
-                  <button
-                    key={preset}
-                    type="button"
-                    className={
-                      isActiveNote
-                        ? 'pay-comment-chip pay-comment-chip--active'
-                        : 'pay-comment-chip'
-                    }
-                    aria-pressed={isActiveNote}
-                    disabled={submitting}
-                    onClick={() => setNote(isActiveNote ? '' : preset)}
-                  >
-                    {preset}
-                  </button>
-                );
-              })}
-            </div>
-            {rentProperties.length > 0 && (
-              <select
-                className="select"
-                aria-label="Property for this rent (optional)"
-                value={propertyId}
-                onChange={(event) => {
-                  setError(null);
-                  setPropertyId(event.target.value);
-                }}
+          {!activePurchase && (
+            <div className="pay-note-group stack-xs">
+              <div className="pay-comment-chips" role="group" aria-label="Quick comment shortcuts">
+                {noteShortcuts.map((preset) => {
+                  const isActiveNote = note.trim().toLowerCase() === preset.toLowerCase();
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={
+                        isActiveNote
+                          ? 'pay-comment-chip pay-comment-chip--active'
+                          : 'pay-comment-chip'
+                      }
+                      aria-pressed={isActiveNote}
+                      disabled={submitting}
+                      onClick={() => setNote(isActiveNote ? '' : preset)}
+                    >
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
+              {rentProperties.length > 0 && (
+                <select
+                  className="select"
+                  aria-label="Property for this rent (optional)"
+                  value={propertyId}
+                  onChange={(event) => {
+                    setError(null);
+                    setPropertyId(event.target.value);
+                  }}
+                  disabled={submitting}
+                >
+                  <option value="">Which property? (optional)</option>
+                  {rentProperties.map((property) => (
+                    <option key={property.id} value={property.id}>
+                      {[
+                        property.name,
+                        levelLabel(property.level),
+                        hasDoubleRent(room, property.id) ? '2× rent' : '',
+                        holdsCombo(room, property.id) ? 'combo' : '',
+                        isMortgaged(room, property.id) ? 'mortgaged' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <input
+                id="pay-note-input"
+                aria-label="Note (optional)"
+                type="text"
+                className="input pay-note-input"
+                maxLength={60}
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                placeholder={mode === 'bank_pay' ? 'Note (e.g. Dividend, Prize)' : 'Note (e.g. Rent, Tax)'}
                 disabled={submitting}
-              >
-                <option value="">Which property? (optional)</option>
-                {rentProperties.map((property) => (
-                  <option key={property.id} value={property.id}>
-                    {[
-                      property.name,
-                      levelLabel(property.level),
-                      hasDoubleRent(room, property.id) ? '2× rent' : '',
-                      holdsCombo(room, property.id) ? 'combo' : '',
-                      isMortgaged(room, property.id) ? 'mortgaged' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </option>
-                ))}
-              </select>
-            )}
-            <input
-              id="pay-note-input"
-              aria-label="Note (optional)"
-              type="text"
-              className="input pay-note-input"
-              maxLength={60}
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              placeholder={mode === 'bank_pay' ? 'Note (e.g. Dividend, Prize)' : 'Note (e.g. Rent, Tax)'}
-              disabled={submitting}
-            />
-          </div>
+              />
+            </div>
+          )}
 
           <button type="submit" className="btn btn-primary pay-submit-btn" disabled={!canSubmit}>
             <Send size={18} aria-hidden="true" />
             <span>
               {submitting
                 ? 'Sending...'
-                : amount > 0 && selectedRecipient
+                : activePurchase
+                  ? !target
+                    ? 'Choose a property'
+                    : activePurchase.kind === 'buy'
+                      ? `Buy ${target.name} for ${formattedAmount}`
+                      : amount > 0
+                        ? `Build ${levelLabel(buildLevel)} for ${formattedAmount}`
+                        : 'Enter the cost'
+                  : amount > 0 && selectedRecipient
                   ? mode === 'bank_pay'
                     ? `Send ${formattedAmount} to ${selectedRecipient.player?.name ?? selectedRecipient.label}`
                     : `Pay ${formattedAmount} to ${selectedRecipient.label}`

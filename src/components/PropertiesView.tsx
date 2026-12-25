@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronDown, Home, Hotel, MapPinned } from 'lucide-react
 import type { RoomState } from '../types/game';
 import { assignProperty } from '../lib/propertyActions';
 import {
+  canBuild,
   comboPartners,
   hasDoubleRent,
   holdsCombo,
@@ -245,11 +246,7 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
                       />
                     </details>
                   )}
-                  {isPlayer &&
-                    owner.id === playerId &&
-                    property.color !== 'white' &&
-                    property.level < HOTEL_LEVEL &&
-                    !isMortgaged(room, property.id) && (
+                  {isPlayer && owner.id === playerId && canBuild(room, property) && (
                       <details>
                         <summary className="ledger-details-summary">
                           <span>Build</span>
