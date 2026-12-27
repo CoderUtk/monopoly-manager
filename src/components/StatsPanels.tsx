@@ -10,6 +10,7 @@ export interface StatsPanelsProps {
   targetPlayerId: string;
   viewerId: string;
   showBankerEconomy: boolean;
+  showPersonalStats?: boolean;
 }
 
 export function StatsPanels({
@@ -17,6 +18,7 @@ export function StatsPanels({
   targetPlayerId,
   viewerId,
   showBankerEconomy,
+  showPersonalStats = true,
 }: StatsPanelsProps) {
   const { personal, banker } = useMemo(
     () => computeRoomStats(room, targetPlayerId),
@@ -37,7 +39,9 @@ export function StatsPanels({
 
   return (
     <div className="stats-grid">
-      <div className="stats-card">
+      {showPersonalStats && (
+        <>
+          <div className="stats-card">
         <span className="stats-card-title">Cash flow</span>
         <div className="stats-kv-list">
           <div className="stats-kv-row">
@@ -162,6 +166,8 @@ export function StatsPanels({
           playerId={targetPlayerId}
           playerName={isViewingSelf ? null : targetName}
         />
+      )}
+        </>
       )}
 
       {showBankerEconomy && (

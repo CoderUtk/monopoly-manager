@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, BarChart3, RotateCcw, Trophy } from 'lucide-react';
+import { AlertTriangle, BarChart3, RotateCcw, Share2, Trophy } from 'lucide-react';
 import { getPlayerColorStyle } from '../lib/colors';
 import { formatCurrency } from '../lib/format';
-import { reopenGame } from '../lib/ledger';
+import { isRoomExpired, reopenGame } from '../lib/ledger';
 import { runRoomMutation } from '../lib/roomStore';
 import { computeFinalStandings } from '../lib/stats';
 import type { RoomState } from '../types/game';
+import { ShareCardSheet } from './ShareCardSheet';
 import { StatsPanels } from './StatsPanels';
 import './TableView.css';
 
 export interface GameOverViewProps {
   room: RoomState;
   playerId: string;
+  isSpectator?: boolean;
   onError?: (message: string) => void;
 }
 
@@ -22,9 +24,10 @@ function formatShortTime(timestamp: number): string {
   return `${hours}:${minutes}`;
 }
 
-export function GameOverView({ room, playerId, onError }: GameOverViewProps) {
+export function GameOverView({ room, playerId, isSpectator = false, onError }: GameOverViewProps) {
   const standings = useMemo(() => computeFinalStandings(room), [room]);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string>(playerId);
+  const [shareCardOpen, setShareCardOpen] = useState(false);
   const [confirmReopen, setConfirmReopen] = useState(false);
   const [reopenBusy, setReopenBusy] = useState(false);
   const [reopenError, setReopenError] = useState<string | null>(null);
@@ -35,8 +38,11 @@ export function GameOverView({ room, playerId, onError }: GameOverViewProps) {
     }
   }, [playerId, selectedPlayerId, standings]);
 
-  const me = room.players[playerId] ?? null;
-  const isBanker = Boolean(me && me.status === 'active' && me.id === room.meta.bankerId);
+  const expired = isRoomExpired(room);
+  const me = isSpectator ? null : room.players[playerId] ?? null;
+  const isBanker = Boolean(
+    !expired && !isSpectator && me && me.status === 'active' && me.id === room.meta.bankerId
+  );
   const { currencySymbol, currencyLocale, includeAssetValues, endedAt } = room.meta;
   const fmt = (value: number) => formatCurrency(value, currencySymbol, currencyLocale);
 
@@ -73,25 +79,37 @@ export function GameOverView({ room, playerId, onError }: GameOverViewProps) {
         aria-label="Game over summary"
       >
         <div className="row-between">
-          <div className="row">
+          <div className="row-wrap">
             <Trophy size={20} aria-hidden="true" />
             <span className="pill pill-accent">
-              Game ended{typeof endedAt === 'number' ? ` · ${formatShortTime(endedAt)}` : ''}
+              {expired
+                ? '24h limit reached'
+                : `Game ended${typeof endedAt === 'number' ? ` · ${formatShortTime(endedAt)}` : ''}`}
             </span>
           </div>
-          {isBanker && !confirmReopen && (
+          <div className="row-wrap">
             <button
               type="button"
-              className="btn btn-secondary btn-compact"
-              onClick={() => {
-                setReopenError(null);
-                setConfirmReopen(true);
-              }}
+              className="btn btn-primary btn-compact"
+              onClick={() => setShareCardOpen(true)}
             >
-              <RotateCcw size={16} aria-hidden="true" />
-              <span>Reopen game</span>
+              <Share2 size={16} aria-hidden="true" />
+              <span>Share result</span>
             </button>
-          )}
+            {isBanker && !confirmReopen && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-compact"
+                onClick={() => {
+                  setReopenError(null);
+                  setConfirmReopen(true);
+                }}
+              >
+                <RotateCcw size={16} aria-hidden="true" />
+                <span>Reopen game</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="gameover-hero-body">
@@ -268,6 +286,12 @@ export function GameOverView({ room, playerId, onError }: GameOverViewProps) {
           showBankerEconomy
         />
       </section>
+
+      <ShareCardSheet
+        open={shareCardOpen}
+        room={room}
+        onClose={() => setShareCardOpen(false)}
+      />
     </div>
   );
 }

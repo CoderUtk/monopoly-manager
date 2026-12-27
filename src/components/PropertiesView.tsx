@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { AlertTriangle, ChevronDown, Home, Hotel, MapPinned } from 'lucide-react';
 import type { RoomState } from '../types/game';
 import { assignProperty } from '../lib/propertyActions';
+import { getEffectiveRoomStatus } from '../lib/ledger';
 import {
   canBuild,
   comboPartners,
@@ -57,7 +58,8 @@ export function PropertiesView({ room, playerId }: { room: RoomState; playerId: 
   /** null means "use the list price". */
   const [price, setPrice] = useState<string | null>(null);
 
-  const { currencySymbol, currencyLocale, bankerId, status } = room.meta;
+  const { currencySymbol, currencyLocale, bankerId } = room.meta;
+  const status = getEffectiveRoomStatus(room);
   const money = (amount: number) => formatCurrency(amount, currencySymbol, currencyLocale);
   const activePlayers = Object.values(room.players ?? {})
     .filter((player) => player.status === 'active')

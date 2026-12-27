@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
+  Eye,
   Home,
   Landmark, MapPinned,
   Lock,
@@ -21,12 +22,14 @@ import {
   DEFAULT_CLUB_AMOUNT,
   DEFAULT_JAIL_AMOUNT,
   DEFAULT_REST_HOUSE_AMOUNT,
+  getEffectiveRoomStatus,
   MAX_PLAYERS,
   selectLobbyBanker,
   startGame,
   type BoardShortcutEvent,
 } from '../lib/ledger';
 import { runRoomMutation } from '../lib/roomStore';
+import { SPECTATOR_PLAYER_ID } from '../lib/session';
 import { BankerBar } from './BankerBar';
 import { GameOverView } from './GameOverView';
 import { PaySheet, type PaySheetMode } from './PaySheet';
@@ -35,6 +38,7 @@ import './TableView.css';
 export interface TableViewProps {
   room: RoomState;
   playerId: string;
+  isSpectator?: boolean;
   onOpenMortgages: () => void;
   onOpenProperties: () => void;
   onError?: (message: string) => void;
@@ -49,6 +53,7 @@ interface PaySheetState {
 export function TableView({
   room,
   playerId,
+  isSpectator: propIsSpectator,
   onOpenMortgages,
   onOpenProperties,
   onError,
@@ -63,7 +68,8 @@ export function TableView({
   const [shortcutBusy, setShortcutBusy] = useState(false);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
 
-  const me = room.players[playerId] ?? null;
+  const isSpectator = Boolean(propIsSpectator || playerId === SPECTATOR_PLAYER_ID);
+  const me = isSpectator ? null : room.players[playerId] ?? null;
 
   const { activePlayers, exitedPlayers } = useMemo(() => {
     const allPlayers = Object.values(room.players ?? {}).sort(
@@ -85,7 +91,7 @@ export function TableView({
     return counts;
   }, [room.mortgages]);
 
-  if (!me || me.status === 'removed') {
+  if (!isSpectator && (!me || me.status === 'removed')) {
     return (
       <section className="panel stack-sm" role="status">
         <h2>Seat inactive</h2>
@@ -101,24 +107,25 @@ export function TableView({
     bankerId,
     bankBalance,
     startingCash,
-    status,
   } = room.meta;
+  const status = getEffectiveRoomStatus(room);
   const clubAmount = room.meta.clubAmount ?? DEFAULT_CLUB_AMOUNT;
   const restHouseAmount = room.meta.restHouseAmount ?? DEFAULT_REST_HOUSE_AMOUNT;
   const jailAmount = room.meta.jailAmount ?? DEFAULT_JAIL_AMOUNT;
-  const isBankrupt = me.status === 'bankrupt';
-  const isActive = me.status === 'active';
-  const isBanker = isActive && me.id === bankerId;
-  const myMortgageCount = activeMortgageCounts[me.id] ?? 0;
-  const isNegative = me.balance < 0;
-  const debtHeadroom = negativeLimit + me.balance;
-  const otherActiveCount = activePlayers.filter((p) => p.id !== me.id).length;
+  const isBankrupt = me?.status === 'bankrupt';
+  const isActive = Boolean(me && me.status === 'active');
+  const isBanker = Boolean(me && isActive && me.id === bankerId);
+  const myId = me?.id ?? null;
+  const myMortgageCount = myId ? activeMortgageCounts[myId] ?? 0 : 0;
+  const isNegative = me ? me.balance < 0 : false;
+  const debtHeadroom = me ? negativeLimit + me.balance : 0;
+  const otherActiveCount = myId ? activePlayers.filter((p) => p.id !== myId).length : 0;
 
   const selectedBanker = activePlayers.find((player) => player.id === bankerId) ?? null;
   const creatorName = room.players?.[room.meta.creatorId]?.name ?? 'the room creator';
 
   async function handleConfirmShortcut() {
-    if (!pendingShortcut || shortcutBusy) {
+    if (!pendingShortcut || shortcutBusy || !me) {
       return;
     }
     const event = pendingShortcut;
@@ -140,7 +147,7 @@ export function TableView({
   }
 
   async function handleSelectLobbyBanker(nextBankerId: string) {
-    if (lobbyBusy !== null) {
+    if (lobbyBusy !== null || !me) {
       return;
     }
     setLobbyBusy('banker');
@@ -159,7 +166,7 @@ export function TableView({
   }
 
   async function handleStartGame() {
-    if (lobbyBusy !== null || !selectedBanker) {
+    if (lobbyBusy !== null || !selectedBanker || !me) {
       return;
     }
     setLobbyBusy('start');
@@ -174,6 +181,10 @@ export function TableView({
     }
   }
 
+  if (status === 'ended') {
+    return <GameOverView room={room} playerId={playerId} isSpectator={isSpectator} onError={onError} />;
+  }
+
   if (status === 'lobby') {
     return (
       <div className="stack-md">
@@ -183,7 +194,7 @@ export function TableView({
               <h1>Waiting for players</h1>
               <p className="text-sm text-muted">
                 Wait for players to join (max {MAX_PLAYERS}) and choose any player as Banker.
-                {me.id === room.meta.creatorId
+                {me?.id === room.meta.creatorId
                   ? ' Then start the game.'
                   : ` ${creatorName} starts the game.`}
               </p>
@@ -210,7 +221,7 @@ export function TableView({
 
           <ul className="player-list table-divider">
             {activePlayers.map((player) => {
-              const isSelf = player.id === me.id;
+              const isSelf = player.id === myId;
               const isPlayerBanker = player.id === bankerId;
               return (
                 <li
@@ -253,7 +264,7 @@ export function TableView({
             </div>
           )}
 
-          {me.id === room.meta.creatorId ? (
+          {me?.id === room.meta.creatorId ? (
             <button
               type="button"
               className="btn btn-primary"
@@ -271,10 +282,6 @@ export function TableView({
         </section>
       </div>
     );
-  }
-
-  if (status === 'ended') {
-    return <GameOverView room={room} playerId={me.id} onError={onError} />;
   }
 
   function openPaySheet(mode: PaySheetMode, initialRecipientId?: string) {
@@ -297,11 +304,26 @@ export function TableView({
 
   return (
     <div className="stack-md">
-      <section
-        style={getPlayerColorStyle(me.color)}
-        className={me.color ? 'panel wallet-panel--colored stack-md' : 'panel stack-md'}
-        aria-label="My wallet"
-      >
+      {isSpectator ? (
+        <section className="panel stack-xs" aria-label="Spectator mode">
+          <div className="row-between">
+            <div className="row">
+              <Eye size={18} aria-hidden="true" />
+              <h1>Watching live</h1>
+            </div>
+            <span className="pill">Spectator</span>
+          </div>
+          <p className="text-sm text-muted">
+            Live read-only view of balances, properties, mortgages, and transactions.
+          </p>
+        </section>
+      ) : me ? (
+        <>
+          <section
+            style={getPlayerColorStyle(me.color)}
+            className={me.color ? 'panel wallet-panel--colored stack-md' : 'panel stack-md'}
+            aria-label="My wallet"
+          >
         <div className="row-between">
           <div className="row-wrap">
             {me.color && <span className="seat-dot" aria-hidden="true" />}
@@ -528,13 +550,15 @@ export function TableView({
         )}
       </section>
 
-      <BankerBar
-        room={room}
-        me={me}
-        onOpenBankPay={() => openPaySheet('bank_pay')}
-        onOpenMortgages={onOpenMortgages}
-        onError={onError}
-      />
+          <BankerBar
+            room={room}
+            me={me}
+            onOpenBankPay={() => openPaySheet('bank_pay')}
+            onOpenMortgages={onOpenMortgages}
+            onError={onError}
+          />
+        </>
+      ) : null}
 
       <section className="panel stack-md" aria-label="Players">
         <div className="row-between">
@@ -551,7 +575,7 @@ export function TableView({
 
         <ul className="player-list">
           {activePlayers.map((player) => {
-            const isSelf = player.id === me.id;
+            const isSelf = player.id === myId;
             const isPlayerBanker = player.id === bankerId;
             const playerMortgages = activeMortgageCounts[player.id] ?? 0;
 
@@ -626,7 +650,7 @@ export function TableView({
         )}
       </section>
 
-      {isActive && (
+      {isActive && me && (
         <PaySheet
           open={paySheet.open}
           mode={paySheet.mode}

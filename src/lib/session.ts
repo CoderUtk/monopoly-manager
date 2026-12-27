@@ -2,6 +2,7 @@ import type { LocalSession } from '../types/game';
 
 const SESSION_STORAGE_KEY = 'monopoly-manager.session.v1';
 const ROOM_CODE_PATTERN = /^[A-Z0-9]{6}$/;
+export const SPECTATOR_PLAYER_ID = '__SPECTATOR__';
 
 function getDefaultStorage(): Storage | null {
   try {
@@ -49,7 +50,14 @@ export function loadSession(storage?: Storage): LocalSession | null {
       return null;
     }
 
-    return { roomCode, playerId, playerName };
+    return {
+      roomCode,
+      playerId,
+      playerName,
+      ...(candidate.spectator === true || playerId === SPECTATOR_PLAYER_ID
+        ? { spectator: true }
+        : {}),
+    };
   } catch {
     return null;
   }
@@ -68,6 +76,7 @@ export function saveSession(session: LocalSession, storage?: Storage): void {
     roomCode: session.roomCode.trim().toUpperCase(),
     playerId: session.playerId.trim(),
     playerName: session.playerName.trim(),
+    ...(session.spectator ? { spectator: true } : {}),
   };
 
   try {

@@ -127,6 +127,7 @@ export interface LocalSession {
   roomCode: string;
   playerId: string;
   playerName: string;
+  spectator?: boolean;
 }
 
 export interface CreateRoomInput {

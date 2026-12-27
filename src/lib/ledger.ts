@@ -18,6 +18,7 @@ import { buildPropertyMap, isMortgaged, unownedProperty } from './propertyCatalo
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 6;
 export const MAX_PLAYERS = 4;
+export const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PLAYER_NAME_LENGTH = 20;
 const MAX_PROPERTY_NAME_LENGTH = 40;
 export const DEFAULT_CLUB_AMOUNT = 100;
@@ -242,7 +243,38 @@ export function assertBankHasFunds(room: RoomState, amount: number): void {
   }
 }
 
+/**
+ * Return true once 24 hours have elapsed since room creation.
+ */
+export function isRoomExpired(room: RoomState, now = Date.now()): boolean {
+  const createdAt = room.meta.createdAt;
+  return typeof createdAt === 'number' && Number.isFinite(createdAt) && now - createdAt >= ROOM_TTL_MS;
+}
+
+/**
+ * Resolve effective room status, treating rooms past the 24-hour limit as ended.
+ */
+export function getEffectiveRoomStatus(
+  room: RoomState,
+  now = Date.now()
+): RoomState['meta']['status'] {
+  if (room.meta.status === 'ended' || isRoomExpired(room, now)) {
+    return 'ended';
+  }
+  return room.meta.status;
+}
+
+function assertRoomNotExpired(room: RoomState, now = Date.now()): void {
+  if (isRoomExpired(room, now)) {
+    throw new LedgerError(
+      'ROOM_EXPIRED',
+      'This room has reached the 24-hour limit and is now read-only.'
+    );
+  }
+}
+
 export function requireActiveGame(room: RoomState): void {
+  assertRoomNotExpired(room);
   if (room.meta.status === 'ended') {
     throw new LedgerError(
       'GAME_ENDED',
@@ -381,6 +413,8 @@ export function joinOrReclaimPlayer(
     return { room, playerId: existing.id };
   }
 
+  assertRoomNotExpired(room);
+
   if (room.meta.status !== 'lobby') {
     throw new LedgerError(
       'GAME_ALREADY_STARTED',
@@ -458,6 +492,7 @@ export function selectLobbyBanker(
   room: RoomState,
   input: { bankerId: string; actorId: string }
 ): RoomState {
+  assertRoomNotExpired(room);
   if (room.meta.status !== 'lobby') {
     throw new LedgerError('GAME_ALREADY_STARTED', 'Use Reassign Banker once the game has started.');
   }
@@ -481,6 +516,7 @@ export function startGame(
   room: RoomState,
   input: { actorId: string; bankerId?: string }
 ): RoomState {
+  assertRoomNotExpired(room);
   if (room.meta.status !== 'lobby') {
     throw new LedgerError('GAME_ALREADY_STARTED', 'Game has already started.');
   }
@@ -870,6 +906,7 @@ export function reassignBanker(
   room: RoomState,
   input: { newBankerId: string; actorId: string }
 ): RoomState {
+  assertRoomNotExpired(room);
   const players = getPlayersMap(room);
   requireActivePlayer(players, input.actorId, 'Actor');
   const currentBanker = room.meta.bankerId ? players[room.meta.bankerId] : undefined;
@@ -896,6 +933,7 @@ export function renamePlayer(
   room: RoomState,
   input: { targetPlayerId: string; newName: string; actorId: string }
 ): RoomState {
+  assertRoomNotExpired(room);
   requireBanker(room, input.actorId);
   const players = getPlayersMap(room);
   const target = requireActivePlayer(players, input.targetPlayerId, 'Player');
@@ -1583,6 +1621,7 @@ export function endGame(
  * Banker reopens an ended game so play can resume or final asset counts can be corrected.
  */
 export function reopenGame(room: RoomState, input: { actorId: string }): RoomState {
+  assertRoomNotExpired(room);
   if (room.meta.status !== 'ended') {
     throw new LedgerError('GAME_NOT_ENDED', 'Only an ended game can be reopened.');
   }

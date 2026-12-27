@@ -26,6 +26,7 @@ import {
 import {
   deleteTransaction,
   editTransaction,
+  getEffectiveRoomStatus,
   isTransactionDeletable,
   isTransactionEditable,
 } from '../lib/ledger';
@@ -306,8 +307,9 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
   const players = room.players ?? {};
   const transactions = room.transactions ?? {};
   const me = players[playerId] ?? null;
+  const effectiveStatus = getEffectiveRoomStatus(room);
   const isBanker = Boolean(me && me.status === 'active' && playerId === room.meta.bankerId);
-  const canManageHistory = Boolean(isBanker && room.meta.status === 'active');
+  const canManageHistory = Boolean(isBanker && effectiveStatus === 'active');
 
   const activePlayers = useMemo(
     () =>
@@ -399,9 +401,10 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
   );
 
   const { currencySymbol, currencyLocale, startingCash } = room.meta;
+  const isEnded = effectiveStatus === 'ended';
   const netFromStart = me ? me.balance - startingCash : 0;
   const netFormatted = `${netFromStart > 0 ? '+' : ''}${formatCurrency(netFromStart, currencySymbol, currencyLocale)}`;
-  const showBankerSection = isBanker || room.meta.status === 'ended';
+  const showBankerSection = isBanker || isEnded || !me;
 
   return (
     <div className="stack-md">
@@ -414,20 +417,28 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
         >
           <span className="stats-toggle-title">
             <BarChart3 size={18} aria-hidden="true" />
-            <span>{showBankerSection ? 'Your stats & Bank economy' : 'Your stats'}</span>
+            <span>
+              {!me
+                ? 'Table economy'
+                : showBankerSection
+                  ? 'Your stats & Bank economy'
+                  : 'Your stats'}
+            </span>
           </span>
           <span className="stats-toggle-aside">
-            <span
-              className={
-                netFromStart > 0
-                  ? 'pill pill-accent tabular-nums'
-                  : netFromStart < 0
-                    ? 'pill pill-danger tabular-nums'
-                    : 'pill tabular-nums'
-              }
-            >
-              Net {netFormatted}
-            </span>
+            {me && (
+              <span
+                className={
+                  netFromStart > 0
+                    ? 'pill pill-accent tabular-nums'
+                    : netFromStart < 0
+                      ? 'pill pill-danger tabular-nums'
+                      : 'pill tabular-nums'
+                }
+              >
+                Net {netFormatted}
+              </span>
+            )}
             {statsOpen ? (
               <ChevronUp size={18} aria-hidden="true" />
             ) : (
@@ -442,7 +453,8 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
               room={room}
               targetPlayerId={playerId}
               viewerId={playerId}
-              showBankerEconomy={isBanker || room.meta.status === 'ended'}
+              showPersonalStats={Boolean(me)}
+              showBankerEconomy={showBankerSection}
             />
           </div>
         )}

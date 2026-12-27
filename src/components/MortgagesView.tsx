@@ -7,7 +7,7 @@ import {
   PlusCircle,
 } from 'lucide-react';
 import type { RoomState } from '../types/game';
-import { clearMortgage, issueMortgage } from '../lib/ledger';
+import { clearMortgage, getEffectiveRoomStatus, issueMortgage } from '../lib/ledger';
 import { formatCurrency } from '../lib/format';
 import { runRoomMutation } from '../lib/roomStore';
 import { isMortgaged, ownedProperties } from '../lib/propertyCatalog';
@@ -42,7 +42,7 @@ function formatShortTime(timestamp: number): string {
 export function MortgagesView({ room, playerId }: MortgagesViewProps) {
   const players = room.players ?? {};
   const me = players[playerId] ?? null;
-  const isGameEnded = room.meta.status === 'ended';
+  const isGameEnded = getEffectiveRoomStatus(room) === 'ended';
   const isBanker = Boolean(
     !isGameEnded && me && me.status === 'active' && playerId === room.meta.bankerId
   );

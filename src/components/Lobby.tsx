@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Eye,
   PlusCircle,
   QrCode,
   Search,
@@ -20,6 +21,8 @@ import {
   DEFAULT_CLUB_AMOUNT,
   DEFAULT_JAIL_AMOUNT,
   DEFAULT_REST_HOUSE_AMOUNT,
+  getEffectiveRoomStatus,
+  isRoomExpired,
   MAX_PLAYERS,
 } from '../lib/ledger';
 import {
@@ -28,7 +31,11 @@ import {
   getTakenColorOwners,
   PLAYER_COLORS,
 } from '../lib/colors';
-import { createLocalPlayerId, getRoomCodeFromUrl } from '../lib/session';
+import {
+  createLocalPlayerId,
+  getRoomCodeFromUrl,
+  SPECTATOR_PLAYER_ID,
+} from '../lib/session';
 import { QrScannerSheet } from './QrScannerSheet';
 import { defaultPropertyRows, PropertyListEditor } from './PropertyListEditor';
 import './Lobby.css';
@@ -671,24 +678,61 @@ export function Lobby({ activeTab: controlledTab, onTabChange, onEnterRoom }: Lo
                 </dl>
               </div>
 
-              {foundRoom.meta.status !== 'lobby' || seats.length >= MAX_PLAYERS ? (
-                <div className="lobby-divider stack-xs">
-                  <h3>
-                    {foundRoom.meta.status === 'ended'
-                      ? 'Game has ended'
-                      : foundRoom.meta.status === 'active'
-                        ? 'Game already in progress'
-                        : `Room full (${seats.length}/${MAX_PLAYERS})`}
-                  </h3>
-                  <p className="text-sm text-muted">
-                    {foundRoom.meta.status === 'ended'
-                      ? 'This game is finished. Reclaim an existing seat below to view final standings and stats.'
-                      : foundRoom.meta.status === 'active'
-                        ? 'New players cannot join after start. Reclaim an existing seat below.'
-                        : 'Maximum players reached. Reclaim an existing seat below.'}
-                  </p>
-                </div>
-              ) : (
+              {(() => {
+                const foundExpired = isRoomExpired(foundRoom);
+                const foundStatus = getEffectiveRoomStatus(foundRoom);
+                const joinLocked = foundStatus !== 'lobby' || seats.length >= MAX_PLAYERS;
+
+                if (!joinLocked) {
+                  return null;
+                }
+
+                return (
+                  <div className="lobby-divider stack-sm">
+                    <div className="stack-xs">
+                      <h3>
+                        {foundExpired
+                          ? '24h room limit reached'
+                          : foundStatus === 'ended'
+                            ? 'Game has ended'
+                            : foundStatus === 'active'
+                              ? 'Game already in progress'
+                              : `Room full (${seats.length}/${MAX_PLAYERS})`}
+                      </h3>
+                      <p className="text-sm text-muted">
+                        {foundExpired
+                          ? 'This room is over 24 hours old and is now read-only. Watch final standings or reclaim your seat.'
+                          : foundStatus === 'ended'
+                            ? 'This game is finished. Watch final standings or reclaim an existing seat below.'
+                            : foundStatus === 'active'
+                              ? 'New players cannot join after start. Watch live as a spectator or reclaim your seat below.'
+                              : 'Maximum players reached. Watch live or reclaim an existing seat below.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={joinBusy}
+                      onClick={() =>
+                        onEnterRoom(
+                          {
+                            roomCode: foundRoom.meta.code,
+                            playerId: SPECTATOR_PLAYER_ID,
+                            playerName: 'Spectator',
+                            spectator: true,
+                          },
+                          foundRoom
+                        )
+                      }
+                    >
+                      <Eye size={18} aria-hidden="true" />
+                      <span>Watch live (Spectate)</span>
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {getEffectiveRoomStatus(foundRoom) !== 'lobby' || seats.length >= MAX_PLAYERS ? null : (
                 <form className="lobby-divider stack-sm" onSubmit={handleJoinGame} noValidate>
                   <div className="field">
                     <label htmlFor="lobby-join-name" className="field-label">

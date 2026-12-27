@@ -9,7 +9,14 @@ import {
   Users,
 } from 'lucide-react';
 import type { LocalSession, RoomState } from './types/game';
-import { clearSession, getRoomCodeFromUrl, loadSession, saveSession } from './lib/session';
+import { getEffectiveRoomStatus, isRoomExpired, ROOM_TTL_MS } from './lib/ledger';
+import {
+  clearSession,
+  getRoomCodeFromUrl,
+  loadSession,
+  saveSession,
+  SPECTATOR_PLAYER_ID,
+} from './lib/session';
 import { isFirebaseConfigured, subscribeRoom } from './lib/roomStore';
 import { Lobby, type LobbyTab } from './components/Lobby';
 import { SiteHeader } from './components/SiteHeader';
@@ -41,6 +48,7 @@ export function App() {
   const [lobbyTab, setLobbyTab] = useState<LobbyTab>('join');
   const [shareOpen, setShareOpen] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const initialUrlCode = getRoomCodeFromUrl();
 
   useEffect(() => {
@@ -73,10 +81,30 @@ export function App() {
     return unsubscribe;
   }, [session, firebaseReady, retryToken]);
 
-  const currentPlayer = session && room ? room.players[session.playerId] ?? null : null;
+  useEffect(() => {
+    if (!room || room.meta.status === 'ended' || isRoomExpired(room)) {
+      return;
+    }
+    const expiresAt = room.meta.createdAt + ROOM_TTL_MS;
+    const remaining = expiresAt - Date.now();
+    if (remaining <= 0) {
+      setNowMs(Date.now());
+      return;
+    }
+    // Re-evaluate automatically if an open tab crosses the 24h room limit.
+    const timer = window.setTimeout(() => setNowMs(Date.now()), Math.min(remaining + 250, 2_147_483_000));
+    return () => window.clearTimeout(timer);
+  }, [room]);
+
+  const isSpectator = Boolean(session?.spectator || session?.playerId === SPECTATOR_PLAYER_ID);
+  const currentPlayer =
+    session && room && !isSpectator ? room.players[session.playerId] ?? null : null;
   const seatMissingOrRemoved =
-    Boolean(session && room) && (!currentPlayer || currentPlayer.status === 'removed');
-  const isLobby = room?.meta.status === 'lobby';
+    !isSpectator &&
+    Boolean(session && room) &&
+    (!currentPlayer || currentPlayer.status === 'removed');
+  const isLobby = room ? getEffectiveRoomStatus(room, nowMs) === 'lobby' : false;
+  const activeActorId = isSpectator ? SPECTATOR_PLAYER_ID : currentPlayer?.id ?? '';
 
   const showBottomNav = Boolean(
     firebaseReady &&
@@ -205,6 +233,7 @@ export function App() {
                 {room.meta.currencySymbol}
               </span>
             )}
+            {isSpectator && <span className="pill">Spectator</span>}
           </div>
 
           <div className="row">
@@ -331,30 +360,37 @@ export function App() {
             </section>
           )}
 
-          {firebaseReady && session && !loading && !error && room && currentPlayer && !seatMissingOrRemoved && (
-            <>
-              {(isLobby || activeTab === 'table') && (
-                <TableView
-                  room={room}
-                  playerId={currentPlayer.id}
-                  onOpenMortgages={() => setActiveTab('mortgages')}
-                  onOpenProperties={() => setActiveTab('properties')}
-                />
-              )}
+          {firebaseReady &&
+            session &&
+            !loading &&
+            !error &&
+            room &&
+            (isSpectator || currentPlayer) &&
+            !seatMissingOrRemoved && (
+              <>
+                {(isLobby || activeTab === 'table') && (
+                  <TableView
+                    room={room}
+                    playerId={activeActorId}
+                    isSpectator={isSpectator}
+                    onOpenMortgages={() => setActiveTab('mortgages')}
+                    onOpenProperties={() => setActiveTab('properties')}
+                  />
+                )}
 
-              {!isLobby && activeTab === 'mortgages' && (
-                <MortgagesView room={room} playerId={currentPlayer.id} />
-              )}
+                {!isLobby && activeTab === 'mortgages' && (
+                  <MortgagesView room={room} playerId={activeActorId} />
+                )}
 
-              {!isLobby && activeTab === 'properties' && (
-                <PropertiesView room={room} playerId={currentPlayer.id} />
-              )}
+                {!isLobby && activeTab === 'properties' && (
+                  <PropertiesView room={room} playerId={activeActorId} />
+                )}
 
-              {!isLobby && activeTab === 'history' && (
-                <HistoryView room={room} playerId={currentPlayer.id} />
-              )}
-            </>
-          )}
+                {!isLobby && activeTab === 'history' && (
+                  <HistoryView room={room} playerId={activeActorId} />
+                )}
+              </>
+            )}
         </div>
       </main>
 

@@ -20,7 +20,11 @@ import {
   reopenGame,
   editTransaction,
   deleteTransaction,
+  ROOM_TTL_MS,
+  isRoomExpired,
+  getEffectiveRoomStatus,
 } from './ledger';
+import { loadSession, saveSession, SPECTATOR_PLAYER_ID } from './session';
 import type { RoomState } from '../types/game';
 
 function makeBaseRoom(overrides?: Partial<{
@@ -990,5 +994,68 @@ describe('player colors, renamePlayer, and Club/Rest House/Jail board shortcuts'
     expect(deletedTransfer.transactions[transferTxId]).toBeUndefined();
     expect(deletedTransfer.players['p-creator'].balance).toBe(15000);
     expect(deletedTransfer.players['p-priya'].balance).toBe(15000);
+  });
+
+  it('locks room mutations and resolves effective ended status after 24 hours', () => {
+    const room = makeRoomWithPlayers('p-creator');
+    expect(isRoomExpired(room, room.meta.createdAt + ROOM_TTL_MS - 1)).toBe(false);
+    expect(getEffectiveRoomStatus(room, room.meta.createdAt + ROOM_TTL_MS - 1)).toBe('active');
+
+    const staleRoom: RoomState = {
+      ...room,
+      meta: {
+        ...room.meta,
+        createdAt: Date.now() - ROOM_TTL_MS - 1000,
+      },
+    };
+    expect(isRoomExpired(staleRoom)).toBe(true);
+    expect(getEffectiveRoomStatus(staleRoom)).toBe('ended');
+    expect(() =>
+      applyPayment(staleRoom, {
+        fromId: 'p-creator',
+        toId: 'p-raj',
+        amount: 100,
+        actorId: 'p-creator',
+      })
+    ).toThrow(LedgerError);
+    expect(() => endGame(staleRoom, { actorId: 'p-creator' })).toThrow(LedgerError);
+
+    const endedStale = {
+      ...staleRoom,
+      meta: { ...staleRoom.meta, status: 'ended' as const },
+    };
+    expect(() => reopenGame(endedStale, { actorId: 'p-creator' })).toThrow(LedgerError);
+  });
+
+  it('round-trips spectator session cleanly in storage', () => {
+    const store = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => store.clear(),
+      key: () => null,
+      length: 0,
+    } as Storage;
+
+    saveSession(
+      {
+        roomCode: 'AB12CD',
+        playerId: SPECTATOR_PLAYER_ID,
+        playerName: 'Spectator',
+        spectator: true,
+      },
+      mockStorage
+    );
+    expect(loadSession(mockStorage)).toEqual({
+      roomCode: 'AB12CD',
+      playerId: SPECTATOR_PLAYER_ID,
+      playerName: 'Spectator',
+      spectator: true,
+    });
   });
 });
