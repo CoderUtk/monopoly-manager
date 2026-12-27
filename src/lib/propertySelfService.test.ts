@@ -125,7 +125,7 @@ describe('selling between players', () => {
     const room = sell(owned, 6000);
     expect(room.properties?.p02).toMatchObject({ ownerId: priya, pricePaid: 6000 });
     expect(balances(room)).toEqual([17000, 9000, owned.meta.bankBalance]);
-    expect(propertyChangeTitle(lastTx(room), 'Priya', 'Raj')).toBe('Priya bought from Raj');
+    expect(propertyChangeTitle(lastTx(room), 'Priya', 'Raj')).toBe('Raj → Priya');
     expect(computeRoomStats(room, raj).personal.earned).toBe(6000);
     expect(computeRoomStats(room, priya).personal.spent).toBe(6000);
   });
@@ -134,6 +134,15 @@ describe('selling between players', () => {
     const room = sell(buy(start()), 0);
     expect(room.properties?.p02.pricePaid).toBe(4000);
     expect(propertyChangeTitle(lastTx(room), 'Raj', 'Priya')).toBe('Raj → Priya');
+  });
+
+  it('formats building step deltas clearly for houses and hotels', () => {
+    const firstHouse = build(buy(start()));
+    expect(propertyChangeTitle(lastTx(firstHouse), 'Raj', 'Bank')).toBe('Raj built 1 house');
+    const secondHouse = build(firstHouse, { propertyId: 'p02', level: 2, amount: 500, actorId: raj });
+    expect(propertyChangeTitle(lastTx(secondHouse), 'Raj', 'Bank')).toBe('Raj built 1 house');
+    const hotel = build(secondHouse, { propertyId: 'p02', level: 4, amount: 1000, actorId: raj });
+    expect(propertyChangeTitle(lastTx(hotel), 'Raj', 'Bank')).toBe('Raj built a hotel');
   });
 
   it('is Banker only', () => {

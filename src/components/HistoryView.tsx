@@ -30,11 +30,12 @@ import {
   isTransactionDeletable,
   isTransactionEditable,
 } from '../lib/ledger';
-import { noteWithProperty, propertyChangeTitle } from '../lib/propertyCatalog';
-import type { Player, RoomState, Transaction } from '../types/game';
+import { buildingProgressNote, noteWithProperty, propertyChangeTitle } from '../lib/propertyCatalog';
+import type { Player, Property, RoomState, Transaction } from '../types/game';
 import { getPlayerColorStyle } from '../lib/colors';
 import { formatCurrency } from '../lib/format';
 import { runRoomMutation } from '../lib/roomStore';
+import { propertyTint } from './propertyTint';
 import { StatsPanels } from './StatsPanels';
 import './LedgerViews.css';
 
@@ -67,22 +68,34 @@ function formatShortTime(timestamp: number): string {
 interface DescribedTransaction {
   title: string;
   detail: string | null;
+  property?: Property;
+}
+
+function resolveLinkedProperty(
+  tx: Transaction,
+  room: Pick<RoomState, 'properties' | 'mortgages'>
+): Property | undefined {
+  const propId =
+    tx.propertyId ?? (tx.mortgageId ? room.mortgages?.[tx.mortgageId]?.propertyId : undefined);
+  return propId ? room.properties?.[propId] : undefined;
 }
 
 function describeCoreAction(
   tx: Transaction,
   players: Record<string, Player>,
-  properties: RoomState['properties']
+  room: Pick<RoomState, 'properties' | 'mortgages'>
 ): DescribedTransaction {
   const fromName = getParticipantName(players, tx.fromId);
   const toName = getParticipantName(players, tx.toId);
   const note = tx.note?.trim() || null;
+  const property = resolveLinkedProperty(tx, room);
 
   switch (tx.type) {
     case 'transfer':
       return {
         title: `${fromName} paid ${toName}`,
-        detail: noteWithProperty({ properties }, tx),
+        detail: property ? note : noteWithProperty(room, tx),
+        property,
       };
     case 'bank_pay':
       return {
@@ -96,13 +109,17 @@ function describeCoreAction(
       };
     case 'mortgage':
       return {
-        title: `Bank mortgaged ${note ?? 'property'} to ${toName}`,
+        title: property
+          ? `Bank mortgaged to ${toName}`
+          : `Bank mortgaged ${note ?? 'property'} to ${toName}`,
         detail: null,
+        property,
       };
     case 'unmortgage':
       return {
-        title: `${fromName} cleared ${note ?? 'mortgage'}`,
+        title: property ? `${fromName} cleared mortgage` : `${fromName} cleared ${note ?? 'mortgage'}`,
         detail: null,
+        property,
       };
     case 'club':
       return {
@@ -140,10 +157,16 @@ function describeCoreAction(
         detail: null,
       };
     case 'property':
+      return {
+        title: propertyChangeTitle(tx, fromName, toName),
+        detail: property ? null : note,
+        property,
+      };
     case 'building':
       return {
         title: propertyChangeTitle(tx, fromName, toName),
-        detail: note,
+        detail: property ? buildingProgressNote(tx) : note,
+        property,
       };
     case 'undo':
     default:
@@ -158,17 +181,18 @@ function describeTransaction(
   tx: Transaction,
   players: Record<string, Player>,
   transactions: Record<string, Transaction>,
-  properties: RoomState['properties']
+  room: Pick<RoomState, 'properties' | 'mortgages'>
 ): DescribedTransaction {
   if (tx.type === 'undo') {
     const reversed = tx.reversesTxId != null ? transactions[tx.reversesTxId] : undefined;
     if (reversed) {
-      const reversedDesc = describeCoreAction(reversed, players, properties);
+      const reversedDesc = describeCoreAction(reversed, players, room);
       return {
         title: 'Undid last move',
         detail: reversedDesc.detail
           ? `${reversedDesc.title} · ${reversedDesc.detail}`
           : reversedDesc.title,
+        property: reversedDesc.property,
       };
     }
     return {
@@ -176,7 +200,7 @@ function describeTransaction(
       detail: tx.note?.trim() || null,
     };
   }
-  return describeCoreAction(tx, players, properties);
+  return describeCoreAction(tx, players, room);
 }
 
 function renderTransactionIcon(tx: Transaction, viewerId: string) {
@@ -479,7 +503,7 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
         ) : (
           <ul className="ledger-list">
             {sortedTransactions.map((tx) => {
-              const { title, detail } = describeTransaction(tx, players, transactions, room.properties);
+              const { title, detail, property } = describeTransaction(tx, players, transactions, room);
               const splitDelta = tx.splits?.[playerId];
               const showAmount = tx.type !== 'bankrupt' && tx.type !== 'remove' && tx.amount > 0;
               const isIncomingForMe =
@@ -542,6 +566,18 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
                       </span>
                       <div className="history-meta">
                         <time className="tabular-nums">{formatShortTime(tx.createdAt)}</time>
+                        {property && (
+                          <span
+                            style={propertyTint(property.color).style}
+                            className={
+                              property.color && property.color !== 'white'
+                                ? 'history-prop-pill history-prop-pill--colored'
+                                : 'history-prop-pill'
+                            }
+                          >
+                            {property.name}
+                          </span>
+                        )}
                         {detail && <span className="history-note">· {detail}</span>}
                         {tx.undone && <span className="pill">Undone</span>}
                       </div>

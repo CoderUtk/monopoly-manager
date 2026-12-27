@@ -96,14 +96,56 @@ export function assetPrefill(
   };
 }
 
+function parseLevelFromNote(note?: string): number | null {
+  if (!note) return null;
+  const part = note.split(':').pop()?.trim().toLowerCase();
+  if (!part) return null;
+  if (part === 'hotel') return HOTEL_LEVEL;
+  if (part === 'no buildings') return 0;
+  const match = /^(\d+)\s+houses?$/.exec(part);
+  return match ? Number(match[1]) : null;
+}
+
+/** Optional building-progress subtext when upgrading/downgrading multiple houses. */
+export function buildingProgressNote(tx: Transaction): string | null {
+  if (tx.type !== 'building') return null;
+  const beforeLevel = tx.propertyBefore?.level ?? 0;
+  const afterLevel = parseLevelFromNote(tx.note);
+  if (afterLevel === null) return tx.note?.trim() || null;
+  if (tx.toId === 'BANK' && beforeLevel > 0 && afterLevel > beforeLevel && afterLevel < HOTEL_LEVEL) {
+    return `now ${levelLabel(afterLevel)}`;
+  }
+  if (tx.fromId === 'BANK' && afterLevel > 0 && afterLevel < beforeLevel) {
+    return `now ${levelLabel(afterLevel)}`;
+  }
+  return null;
+}
+
 /** History wording for a property or building change. */
 export function propertyChangeTitle(tx: Transaction, fromName: string, toName: string): string {
   if (tx.type === 'building') {
-    return tx.toId === 'BANK' ? `${fromName} built` : `${toName} sold buildings`;
+    const beforeLevel = tx.propertyBefore?.level ?? 0;
+    const afterLevel = parseLevelFromNote(tx.note);
+    if (tx.toId === 'BANK') {
+      if (afterLevel === HOTEL_LEVEL) return `${fromName} built a hotel`;
+      if (afterLevel !== null && afterLevel > beforeLevel) {
+        const added = afterLevel - beforeLevel;
+        return `${fromName} built ${added} ${added === 1 ? 'house' : 'houses'}`;
+      }
+      return `${fromName} built`;
+    }
+    if (beforeLevel === HOTEL_LEVEL && afterLevel === 0) {
+      return `${toName} sold a hotel`;
+    }
+    if (afterLevel !== null && beforeLevel > afterLevel) {
+      const sold = beforeLevel - afterLevel;
+      return `${toName} sold ${sold} ${sold === 1 ? 'house' : 'houses'}`;
+    }
+    return `${toName} sold buildings`;
   }
   if (tx.toId === 'BANK') return `${fromName} bought from Bank`;
   if (tx.fromId === 'BANK') return `${toName} returned to Bank`;
-  return tx.amount > 0 ? `${fromName} bought from ${toName}` : `${fromName} → ${toName}`;
+  return tx.amount > 0 ? `${toName} → ${fromName}` : `${fromName} → ${toName}`;
 }
 
 /** Pre-filled Return to Bank amount: list price plus half of what went into buildings. */

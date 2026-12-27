@@ -272,6 +272,24 @@ details[open] .ledger-details-summary svg {
   overflow-wrap: anywhere;
 }
 
+.history-prop-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-ink);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.history-prop-pill--colored {
+  border-color: var(--seat-accent, var(--color-border-strong));
+  background-color: var(--seat-soft, var(--color-surface-subtle));
+}
+
 .history-aside {
   display: flex;
   flex-direction: column;
