@@ -79,6 +79,29 @@ function truncateText(
   return `${trimmed}…`;
 }
 
+function drawFittedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  weight: number,
+  startPx: number,
+  minPx: number,
+  family: string
+) {
+  let px = startPx;
+  while (px > minPx) {
+    ctx.font = `${weight} ${px}px ${family}`;
+    if (ctx.measureText(text).width <= maxWidth) {
+      break;
+    }
+    px -= 2;
+  }
+  ctx.font = `${weight} ${px}px ${family}`;
+  ctx.fillText(truncateText(ctx, text, maxWidth), x, y);
+}
+
 function drawBrandMark(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
   const s = size / 40;
   ctx.save();
@@ -239,7 +262,11 @@ function buildDeedCards(
  */
 export async function renderShareCardBlob(room: RoomState): Promise<Blob> {
   if (typeof document !== 'undefined' && 'fonts' in document) {
-    await document.fonts.ready.catch(() => {});
+    await Promise.allSettled([
+      document.fonts.load('800 42px "Big Shoulders Display"'),
+      document.fonts.load('600 24px "Golos Text"'),
+      document.fonts.ready,
+    ]);
   }
 
   const canvas = document.createElement('canvas');
@@ -280,8 +307,17 @@ export async function renderShareCardBlob(room: RoomState): Promise<Blob> {
 
   ctx.fillStyle = COLORS.white;
   ctx.textAlign = 'left';
-  ctx.font = '800 42px "Big Shoulders Display", Impact, sans-serif';
-  ctx.fillText('FINAL TABLE SETTLEMENT', 54, 78);
+  drawFittedText(
+    ctx,
+    'FINAL TABLE SETTLEMENT',
+    54,
+    78,
+    CARD_W - 355 - 54 - 24,
+    800,
+    42,
+    24,
+    '"Big Shoulders Display", Impact, sans-serif'
+  );
 
   roundRectPath(ctx, CARD_W - 355, 34, 300, 56, 12);
   ctx.fillStyle = 'rgba(37, 16, 12, 0.34)';
@@ -549,14 +585,33 @@ export async function renderShareCardBlob(room: RoomState): Promise<Blob> {
 
   drawBrandMark(ctx, 54, footY + 46, 86);
 
+  const footerTextMaxW = CARD_W - 246 - 162 - 28;
   ctx.textAlign = 'left';
   ctx.fillStyle = COLORS.white;
-  ctx.font = '800 42px "Big Shoulders Display", Impact, sans-serif';
-  ctx.fillText('MONOPOLY & BUSINESS MANAGER', 162, footY + 86);
+  drawFittedText(
+    ctx,
+    'MONOPOLY & BUSINESS MANAGER',
+    162,
+    footY + 86,
+    footerTextMaxW,
+    800,
+    42,
+    24,
+    '"Big Shoulders Display", Impact, sans-serif'
+  );
 
   ctx.fillStyle = '#f2e2d5';
-  ctx.font = '600 23px "Golos Text", system-ui, sans-serif';
-  ctx.fillText('Live Table Bank  ·  Cash & Mortgages', 162, footY + 122);
+  drawFittedText(
+    ctx,
+    'Live Table Bank  ·  Cash & Mortgages',
+    162,
+    footY + 122,
+    footerTextMaxW,
+    600,
+    23,
+    18,
+    '"Golos Text", system-ui, sans-serif'
+  );
 
   const dateStr = new Date(endRef).toLocaleDateString('en-US', {
     month: 'short',
