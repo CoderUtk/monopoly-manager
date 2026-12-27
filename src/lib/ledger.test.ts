@@ -18,6 +18,8 @@ import {
   undoLastTransaction,
   endGame,
   reopenGame,
+  editTransaction,
+  deleteTransaction,
 } from './ledger';
 import type { RoomState } from '../types/game';
 
@@ -883,5 +885,110 @@ describe('player colors, renamePlayer, and Club/Rest House/Jail board shortcuts'
     expect(ended.players['p-creator'].finalBuildingValue).toBe(4000);
     expect(ended.players['p-raj'].finalPropertyValue).toBe(6000);
     expect(ended.players['p-raj'].finalBuildingValue).toBe(1500);
+  });
+
+  it('allows only the Banker to edit an older cash transaction and updates balances by net delta', () => {
+    let room = makeRoomWithPlayers('p-creator'); // 15000 each, Bank 100000, negativeLimit 5000
+    room = applyPayment(room, {
+      fromId: 'p-raj',
+      toId: 'p-priya',
+      amount: 1000,
+      note: 'Rent Goa',
+      actorId: 'p-raj',
+    });
+    const tx1Id = Object.keys(room.transactions)[0];
+
+    // Add another move on top so tx1 is NOT the latest
+    room = applyPayment(room, {
+      type: 'pass_start',
+      fromId: 'BANK',
+      toId: 'p-creator',
+      amount: 2000,
+      actorId: 'p-creator',
+    });
+
+    // Non-banker blocked
+    expect(() =>
+      editTransaction(room, { txId: tx1Id, actorId: 'p-raj', amount: 500 })
+    ).toThrow(LedgerError);
+
+    // Fix typo: actually Aarav (p-creator) paid Raj 2500 instead of Raj paying Priya 1000
+    const edited = editTransaction(room, {
+      txId: tx1Id,
+      actorId: 'p-creator',
+      fromId: 'p-creator',
+      toId: 'p-raj',
+      amount: 2500,
+      note: 'Mumbai rent',
+    });
+
+    expect(edited.players['p-priya'].balance).toBe(15000);
+    expect(edited.players['p-raj'].balance).toBe(15000 + 2500);
+    expect(edited.players['p-creator'].balance).toBe(15000 + 2000 - 2500);
+    expect(edited.transactions[tx1Id].amount).toBe(2500);
+    expect(edited.transactions[tx1Id].fromId).toBe('p-creator');
+    expect(edited.transactions[tx1Id].toId).toBe('p-raj');
+    expect(edited.transactions[tx1Id].note).toBe('Mumbai rent');
+
+    // Edit Bank payout recipient & amount
+    const tx2Id = Object.keys(edited.transactions).find((id) => id !== tx1Id)!;
+    const editedPayout = editTransaction(edited, {
+      txId: tx2Id,
+      actorId: 'p-creator',
+      toId: 'p-priya',
+      amount: 3000,
+      note: '',
+    });
+    expect(editedPayout.players['p-creator'].balance).toBe(15000 - 2500);
+    expect(editedPayout.players['p-priya'].balance).toBe(18000);
+    expect(editedPayout.meta.bankBalance).toBe(97000);
+    expect(editedPayout.transactions[tx2Id].note).toBeUndefined();
+  });
+
+  it('allows Banker to delete an older transaction and blocks deleting cleared mortgages', () => {
+    let room = makeRoomWithPlayers('p-creator');
+    room = issueMortgage(room, {
+      playerId: 'p-raj',
+      propertyName: 'Goa',
+      principal: 1000,
+      actorId: 'p-creator',
+    });
+    const mortgageTxId = Object.keys(room.transactions)[0];
+    const mortgageId = Object.keys(room.mortgages)[0];
+
+    room = applyPayment(room, {
+      fromId: 'p-creator',
+      toId: 'p-priya',
+      amount: 500,
+      actorId: 'p-creator',
+    });
+    const transferTxId = Object.keys(room.transactions).find((id) => id !== mortgageTxId)!;
+
+    // Non-banker blocked
+    expect(() => deleteTransaction(room, { txId: transferTxId, actorId: 'p-raj' })).toThrow(
+      LedgerError
+    );
+
+    // Clear mortgage, then verify deleting the original mortgage tx is rejected
+    const withClear = clearMortgage(room, { mortgageId, actorId: 'p-creator' });
+    expect(() =>
+      deleteTransaction(withClear, { txId: mortgageTxId, actorId: 'p-creator' })
+    ).toThrow(LedgerError);
+
+    // On room where mortgage is still active, Banker can delete older mortgage tx cleanly
+    const deletedMortgage = deleteTransaction(room, { txId: mortgageTxId, actorId: 'p-creator' });
+    expect(deletedMortgage.transactions[mortgageTxId]).toBeUndefined();
+    expect(deletedMortgage.mortgages[mortgageId]).toBeUndefined();
+    expect(deletedMortgage.players['p-raj'].balance).toBe(15000);
+    expect(deletedMortgage.meta.bankBalance).toBe(100000);
+
+    // And cash transfer tx still remains intact until deleted
+    const deletedTransfer = deleteTransaction(deletedMortgage, {
+      txId: transferTxId,
+      actorId: 'p-creator',
+    });
+    expect(deletedTransfer.transactions[transferTxId]).toBeUndefined();
+    expect(deletedTransfer.players['p-creator'].balance).toBe(15000);
+    expect(deletedTransfer.players['p-priya'].balance).toBe(15000);
   });
 });

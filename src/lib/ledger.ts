@@ -36,6 +36,21 @@ const UNDOABLE_TYPES: ReadonlySet<TransactionType> = new Set([
   'building',
 ]);
 
+const EDITABLE_TYPES: ReadonlySet<TransactionType> = new Set([
+  'transfer',
+  'bank_pay',
+  'pass_start',
+  'jail',
+]);
+
+export function isTransactionDeletable(tx: Transaction): boolean {
+  return !tx.undone && UNDOABLE_TYPES.has(tx.type);
+}
+
+export function isTransactionEditable(tx: Transaction): boolean {
+  return !tx.undone && EDITABLE_TYPES.has(tx.type);
+}
+
 /**
  * Domain error carrying a machine-readable code and user-facing message.
  */
@@ -1080,33 +1095,25 @@ export function getLatestUndoableTransaction(room: RoomState): Transaction | nul
 }
 
 /**
- * Reverse the latest non-undone financial transaction (Banker only).
+ * Reverse the financial, mortgage, and property effects of a single non-undone transaction.
  */
-export function undoLastTransaction(room: RoomState, input: { actorId: string }): RoomState {
-  requireActiveGame(room);
-  requireBanker(room, input.actorId);
+function reverseTransactionEffects(
+  room: RoomState,
+  candidate: Transaction,
+  now: number,
+  options: { removeCreatedMortgage: boolean }
+): {
+  nextBankBalance: number;
+  nextPlayers: Record<string, Player>;
+  nextMortgages: Record<string, Mortgage>;
+  nextProperties: Record<string, Property> | undefined;
+} {
   const players = getPlayersMap(room);
   const mortgages = getMortgagesMap(room);
-  const transactions = getTransactionsMap(room);
-
-  const latest = getLatestNonUndoTransaction(room);
-  if (!latest) {
-    throw new LedgerError('NOTHING_TO_UNDO', 'There are no transactions left to undo.');
-  }
-  if (latest.type === 'bankrupt' || latest.type === 'remove') {
-    throw new LedgerError('CANNOT_UNDO', 'Cannot undo past a player bankruptcy or removal.');
-  }
-
-  const candidate = getLatestUndoableTransaction(room);
-  if (!candidate) {
-    throw new LedgerError('NOTHING_TO_UNDO', 'There are no transactions left to undo.');
-  }
-
   const nextPlayers: Record<string, Player> = { ...players };
   const nextMortgages: Record<string, Mortgage> = { ...mortgages };
   let nextBankBalance = room.meta.bankBalance;
   let nextProperties = room.properties;
-  const now = nextTimestamp(room);
 
   switch (candidate.type) {
     case 'transfer': {
@@ -1149,7 +1156,7 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
       if (!mortgage || !mortgage.active) {
         throw new LedgerError(
           'CANNOT_UNDO',
-          'This mortgage has already been cleared and cannot be undone.'
+          'This mortgage has already been cleared and cannot be reversed.'
         );
       }
       const revertedBalance = player.balance - candidate.amount;
@@ -1158,11 +1165,15 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
         ...player,
         balance: revertedBalance,
       };
-      nextMortgages[mortgage.id] = {
-        ...mortgage,
-        active: false,
-        clearedAt: now,
-      };
+      if (options.removeCreatedMortgage) {
+        delete nextMortgages[mortgage.id];
+      } else {
+        nextMortgages[mortgage.id] = {
+          ...mortgage,
+          active: false,
+          clearedAt: now,
+        };
+      }
       nextBankBalance += candidate.amount;
       break;
     }
@@ -1223,7 +1234,6 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
         throw new LedgerError('CANNOT_UNDO', 'Property details missing for this change.');
       }
       if (candidate.amount > 0) {
-        // Money goes back the way it came: out of whoever received it, into whoever paid.
         if (candidate.toId === 'BANK') {
           assertBankHasFunds(room, candidate.amount);
           nextBankBalance -= candidate.amount;
@@ -1244,8 +1254,36 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
     }
 
     default:
-      throw new LedgerError('CANNOT_UNDO', 'This transaction type cannot be undone.');
+      throw new LedgerError('CANNOT_UNDO', 'This transaction type cannot be reversed.');
   }
+
+  return { nextBankBalance, nextPlayers, nextMortgages, nextProperties };
+}
+
+/**
+ * Reverse the latest non-undone financial transaction (Banker only).
+ */
+export function undoLastTransaction(room: RoomState, input: { actorId: string }): RoomState {
+  requireActiveGame(room);
+  requireBanker(room, input.actorId);
+  const transactions = getTransactionsMap(room);
+
+  const latest = getLatestNonUndoTransaction(room);
+  if (!latest) {
+    throw new LedgerError('NOTHING_TO_UNDO', 'There are no transactions left to undo.');
+  }
+  if (latest.type === 'bankrupt' || latest.type === 'remove') {
+    throw new LedgerError('CANNOT_UNDO', 'Cannot undo past a player bankruptcy or removal.');
+  }
+
+  const candidate = getLatestUndoableTransaction(room);
+  if (!candidate) {
+    throw new LedgerError('NOTHING_TO_UNDO', 'There are no transactions left to undo.');
+  }
+
+  const now = nextTimestamp(room);
+  const { nextBankBalance, nextPlayers, nextMortgages, nextProperties } =
+    reverseTransactionEffects(room, candidate, now, { removeCreatedMortgage: false });
 
   const undoTx = createTransactionRecord({
     type: 'undo',
@@ -1266,7 +1304,7 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
     },
     players: nextPlayers,
     mortgages: nextMortgages,
-    properties: nextProperties,
+    ...(nextProperties !== undefined ? { properties: nextProperties } : {}),
     transactions: {
       ...transactions,
       [candidate.id]: {
@@ -1274,6 +1312,200 @@ export function undoLastTransaction(room: RoomState, input: { actorId: string })
         undone: true,
       },
       [undoTx.id]: undoTx,
+    },
+  };
+}
+
+/**
+ * Delete any past transaction by ID, reversing its cash/mortgage/property effects cleanly (Banker only).
+ */
+export function deleteTransaction(
+  room: RoomState,
+  input: { txId: string; actorId: string }
+): RoomState {
+  requireActiveGame(room);
+  requireBanker(room, input.actorId);
+
+  const transactions = getTransactionsMap(room);
+  const candidate = transactions[input.txId];
+  if (!candidate) {
+    throw new LedgerError('TX_NOT_FOUND', 'Transaction was not found.');
+  }
+  if (!isTransactionDeletable(candidate)) {
+    throw new LedgerError('CANNOT_DELETE', 'This transaction cannot be deleted.');
+  }
+
+  if ((candidate.type === 'property' || candidate.type === 'building') && candidate.propertyId) {
+    const hasLaterDependency = Object.values(transactions).some(
+      (tx) =>
+        !tx.undone &&
+        tx.id !== candidate.id &&
+        tx.propertyId === candidate.propertyId &&
+        (tx.type === 'property' ||
+          tx.type === 'building' ||
+          tx.type === 'mortgage' ||
+          tx.type === 'unmortgage') &&
+        tx.createdAt > candidate.createdAt
+    );
+    if (hasLaterDependency) {
+      throw new LedgerError(
+        'DEPENDENT_TRANSACTION',
+        'Delete newer property or mortgage changes on this property first.'
+      );
+    }
+  }
+
+  const now = nextTimestamp(room);
+  const { nextBankBalance, nextPlayers, nextMortgages, nextProperties } =
+    reverseTransactionEffects(room, candidate, now, { removeCreatedMortgage: true });
+
+  const nextTransactions = { ...transactions };
+  delete nextTransactions[candidate.id];
+
+  return {
+    ...room,
+    meta: {
+      ...room.meta,
+      bankBalance: nextBankBalance,
+    },
+    players: nextPlayers,
+    mortgages: nextMortgages,
+    ...(nextProperties !== undefined ? { properties: nextProperties } : {}),
+    transactions: nextTransactions,
+  };
+}
+
+/**
+ * Edit an existing cash transaction's amount, participants, or note and adjust balances by net delta (Banker only).
+ */
+export function editTransaction(
+  room: RoomState,
+  input: {
+    txId: string;
+    actorId: string;
+    amount: number;
+    fromId?: string;
+    toId?: string;
+    note?: string;
+  }
+): RoomState {
+  requireActiveGame(room);
+  requireBanker(room, input.actorId);
+
+  const players = getPlayersMap(room);
+  const transactions = getTransactionsMap(room);
+  const candidate = transactions[input.txId];
+  if (!candidate) {
+    throw new LedgerError('TX_NOT_FOUND', 'Transaction was not found.');
+  }
+  if (!isTransactionEditable(candidate)) {
+    throw new LedgerError('CANNOT_EDIT', 'This transaction cannot be edited.');
+  }
+
+  const nextAmount = assertPositiveInteger(input.amount, 'INVALID_AMOUNT', 'Transaction amount');
+  let nextFromId = candidate.fromId;
+  let nextToId = candidate.toId;
+
+  if (candidate.type === 'transfer') {
+    nextFromId = input.fromId ?? candidate.fromId;
+    nextToId = input.toId ?? candidate.toId;
+    if (nextFromId === 'BANK') {
+      throw new LedgerError('INVALID_PARTICIPANT', 'Player transfer sender cannot be Bank.');
+    }
+    if (nextFromId === nextToId) {
+      throw new LedgerError('SELF_PAY', 'Sender and recipient cannot be the same.');
+    }
+    requireActivePlayer(players, nextFromId, 'Sender');
+    if (nextToId !== 'BANK') {
+      requireActivePlayer(players, nextToId, 'Recipient');
+    }
+  } else if (candidate.type === 'bank_pay' || candidate.type === 'pass_start') {
+    nextFromId = 'BANK';
+    nextToId = input.toId ?? candidate.toId;
+    if (nextToId === 'BANK') {
+      throw new LedgerError('INVALID_BANK_PAYOUT', 'Bank payout recipient cannot be Bank.');
+    }
+    requireActivePlayer(players, nextToId, 'Recipient');
+  } else if (candidate.type === 'jail') {
+    nextFromId = input.fromId ?? candidate.fromId;
+    nextToId = 'BANK';
+    if (nextFromId === 'BANK') {
+      throw new LedgerError('INVALID_PARTICIPANT', 'Jail fine payer cannot be Bank.');
+    }
+    requireActivePlayer(players, nextFromId, 'Payer');
+  }
+
+  // Ensure original non-Bank participants are still active before changing balances
+  if (candidate.fromId !== 'BANK') {
+    requireActivePlayer(players, candidate.fromId, 'Original sender');
+  }
+  if (candidate.toId !== 'BANK') {
+    requireActivePlayer(players, candidate.toId, 'Original recipient');
+  }
+
+  let bankDelta = 0;
+  const playerDeltas = new Map<string, number>();
+  const addDelta = (id: string, delta: number) => {
+    if (id === 'BANK') {
+      bankDelta += delta;
+      return;
+    }
+    playerDeltas.set(id, (playerDeltas.get(id) ?? 0) + delta);
+  };
+
+  // Reverse old cash movement, then apply new cash movement as atomic net deltas
+  addDelta(candidate.fromId, candidate.amount);
+  addDelta(candidate.toId, -candidate.amount);
+  addDelta(nextFromId, -nextAmount);
+  addDelta(nextToId, nextAmount);
+
+  const nextBankBalance = room.meta.bankBalance + bankDelta;
+  if (nextBankBalance < 0) {
+    throw new LedgerError(
+      'BANK_INSUFFICIENT_FUNDS',
+      'Bank does not have enough balance for this edited amount.'
+    );
+  }
+
+  const nextPlayers: Record<string, Player> = { ...players };
+  for (const [pid, delta] of playerDeltas.entries()) {
+    if (delta === 0) {
+      continue;
+    }
+    const player = requireActivePlayer(players, pid, 'Player');
+    const updatedBalance = player.balance + delta;
+    assertWithinNegativeLimit(player, updatedBalance, room.meta.negativeLimit);
+    nextPlayers[pid] = {
+      ...player,
+      balance: updatedBalance,
+    };
+  }
+
+  const trimmedNote = input.note?.trim();
+  const { note: _removedNote, propertyId: oldPropertyId, ...txBase } = candidate;
+  const nextTx: Transaction = {
+    ...txBase,
+    fromId: nextFromId,
+    toId: nextToId,
+    amount: nextAmount,
+  };
+  if (trimmedNote) {
+    nextTx.note = trimmedNote;
+  }
+  if (oldPropertyId && room.properties?.[oldPropertyId]?.ownerId === nextToId) {
+    nextTx.propertyId = oldPropertyId;
+  }
+
+  return {
+    ...room,
+    meta: {
+      ...room.meta,
+      bankBalance: nextBankBalance,
+    },
+    players: nextPlayers,
+    transactions: {
+      ...transactions,
+      [candidate.id]: nextTx,
     },
   };
 }

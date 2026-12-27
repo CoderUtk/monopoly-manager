@@ -180,10 +180,17 @@ details[open] .ledger-details-summary svg {
 /* History Rows */
 .history-row {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
+  flex-direction: column;
+  gap: var(--space-2);
   padding: var(--space-3) var(--space-0);
   border-top: 1px solid var(--color-border);
+}
+
+.history-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
 }
 
 .history-row:last-child {
@@ -271,6 +278,63 @@ details[open] .ledger-details-summary svg {
   align-items: flex-end;
   gap: var(--space-1);
   flex-shrink: 0;
+}
+
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.history-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  padding: var(--space-0);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--color-ink-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+
+.history-action-btn:hover:not(:disabled) {
+  background-color: var(--color-surface-subtle);
+  color: var(--color-ink);
+}
+
+.history-action-btn--danger:hover:not(:disabled) {
+  background-color: var(--color-danger-soft);
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.history-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.history-inline-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-subtle);
+}
+
+.history-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
 }
 
 .history-amount {

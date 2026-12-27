@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
@@ -16,16 +17,32 @@ import {
   Landmark,
   Lock,
   PartyPopper,
+  Pencil,
   RotateCcw,
+  Trash2,
   Trophy,
   UserMinus,
 } from 'lucide-react';
+import {
+  deleteTransaction,
+  editTransaction,
+  isTransactionDeletable,
+  isTransactionEditable,
+} from '../lib/ledger';
 import { noteWithProperty, propertyChangeTitle } from '../lib/propertyCatalog';
 import type { Player, RoomState, Transaction } from '../types/game';
 import { getPlayerColorStyle } from '../lib/colors';
 import { formatCurrency } from '../lib/format';
+import { runRoomMutation } from '../lib/roomStore';
 import { StatsPanels } from './StatsPanels';
 import './LedgerViews.css';
+
+interface EditTxFormState {
+  fromId: string;
+  toId: string;
+  amount: string;
+  note: string;
+}
 
 export interface HistoryViewProps {
   room: RoomState;
@@ -280,10 +297,98 @@ function renderTransactionIcon(tx: Transaction, viewerId: string) {
 
 export function HistoryView({ room, playerId }: HistoryViewProps) {
   const [statsOpen, setStatsOpen] = useState(false);
+  const [editingTxId, setEditingTxId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<EditTxFormState | null>(null);
+  const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<{ txId: string; message: string } | null>(null);
+
   const players = room.players ?? {};
   const transactions = room.transactions ?? {};
   const me = players[playerId] ?? null;
   const isBanker = Boolean(me && me.status === 'active' && playerId === room.meta.bankerId);
+  const canManageHistory = Boolean(isBanker && room.meta.status === 'active');
+
+  const activePlayers = useMemo(
+    () =>
+      Object.values(players)
+        .filter((player) => player.status === 'active')
+        .sort((a, b) => a.joinedAt - b.joinedAt || a.id.localeCompare(b.id)),
+    [players]
+  );
+
+  function openEditRow(tx: Transaction) {
+    setActionError(null);
+    setDeletingTxId(null);
+    setEditingTxId(tx.id);
+    setEditForm({
+      fromId: tx.fromId,
+      toId: tx.toId,
+      amount: String(tx.amount),
+      note: tx.note ?? '',
+    });
+  }
+
+  function closeRowPanels() {
+    setEditingTxId(null);
+    setEditForm(null);
+    setDeletingTxId(null);
+    setActionError(null);
+  }
+
+  async function handleSaveEdit(tx: Transaction) {
+    if (!editForm || actionBusy || !canManageHistory) {
+      return;
+    }
+    const trimmedAmount = editForm.amount.trim();
+    if (!/^\d+$/.test(trimmedAmount)) {
+      setActionError({ txId: tx.id, message: 'Amount must be a whole number greater than 0.' });
+      return;
+    }
+    const amount = Number(trimmedAmount);
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      setActionError({ txId: tx.id, message: 'Amount must be greater than 0.' });
+      return;
+    }
+
+    setActionBusy(true);
+    setActionError(null);
+    const result = await runRoomMutation(room.meta.code, (latestRoom) =>
+      editTransaction(latestRoom, {
+        txId: tx.id,
+        actorId: playerId,
+        amount,
+        fromId: editForm.fromId,
+        toId: editForm.toId,
+        note: editForm.note,
+      })
+    );
+    setActionBusy(false);
+
+    if (!result.ok) {
+      setActionError({ txId: tx.id, message: result.error });
+      return;
+    }
+    closeRowPanels();
+  }
+
+  async function handleConfirmDelete(txId: string) {
+    if (actionBusy || !canManageHistory) {
+      return;
+    }
+    setActionBusy(true);
+    setActionError(null);
+    const result = await runRoomMutation(room.meta.code, (latestRoom) =>
+      deleteTransaction(latestRoom, { txId, actorId: playerId })
+    );
+    setActionBusy(false);
+
+    if (!result.ok) {
+      setActionError({ txId, message: result.error });
+      return;
+    }
+    closeRowPanels();
+  }
 
   const sortedTransactions = useMemo(
     () =>
@@ -344,104 +449,312 @@ export function HistoryView({ room, playerId }: HistoryViewProps) {
       </section>
 
       <section className="panel stack-md" aria-label="Transaction history">
-      <div className="row-between">
-        <div className="row">
-          <History size={20} aria-hidden="true" />
-          <h2>History</h2>
+        <div className="row-between">
+          <div className="row">
+            <History size={20} aria-hidden="true" />
+            <h2>History</h2>
+          </div>
+          <span className="pill tabular-nums">{sortedTransactions.length}</span>
         </div>
-        <span className="pill tabular-nums">{sortedTransactions.length}</span>
-      </div>
 
-      {sortedTransactions.length === 0 ? (
-        <div className="ledger-empty">
-          <p className="text-sm">No transactions yet.</p>
-          <p className="text-xs text-muted">
-            Player payments, Pass Start credits, and mortgages will appear here live.
-          </p>
-        </div>
-      ) : (
-        <ul className="ledger-list">
-          {sortedTransactions.map((tx) => {
-            const { title, detail } = describeTransaction(tx, players, transactions, room.properties);
-            const splitDelta = tx.splits?.[playerId];
-            const showAmount = tx.type !== 'bankrupt' && tx.type !== 'remove' && tx.amount > 0;
-            const isIncomingForMe =
-              !tx.undone &&
-              tx.type !== 'undo' &&
-              ((splitDelta !== undefined && splitDelta > 0) ||
-                (splitDelta === undefined && tx.toId === playerId && tx.fromId !== playerId));
-            const isOutgoingForMe =
-              !tx.undone &&
-              tx.type !== 'undo' &&
-              ((splitDelta !== undefined && splitDelta < 0) ||
-                (splitDelta === undefined && tx.fromId === playerId && tx.toId !== playerId));
-            const displayMagnitude =
-              splitDelta !== undefined && !tx.undone ? Math.abs(splitDelta) : tx.amount;
-            const formattedAmount = showAmount
-              ? formatCurrency(displayMagnitude, currencySymbol, currencyLocale)
-              : null;
-            const signedAmount = formattedAmount
-              ? isIncomingForMe
-                ? `+${formattedAmount}`
-                : isOutgoingForMe
-                  ? `-${formattedAmount}`
-                  : formattedAmount
-              : null;
-            const actorPlayer =
-              players[tx.fromId] ?? players[tx.toId] ?? players[tx.actorId];
-            const rowStyle = actorPlayer?.color
-              ? getPlayerColorStyle(actorPlayer.color)
-              : undefined;
+        {sortedTransactions.length === 0 ? (
+          <div className="ledger-empty">
+            <p className="text-sm">No transactions yet.</p>
+            <p className="text-xs text-muted">
+              Player payments, Pass Start credits, and mortgages will appear here live.
+            </p>
+          </div>
+        ) : (
+          <ul className="ledger-list">
+            {sortedTransactions.map((tx) => {
+              const { title, detail } = describeTransaction(tx, players, transactions, room.properties);
+              const splitDelta = tx.splits?.[playerId];
+              const showAmount = tx.type !== 'bankrupt' && tx.type !== 'remove' && tx.amount > 0;
+              const isIncomingForMe =
+                !tx.undone &&
+                tx.type !== 'undo' &&
+                ((splitDelta !== undefined && splitDelta > 0) ||
+                  (splitDelta === undefined && tx.toId === playerId && tx.fromId !== playerId));
+              const isOutgoingForMe =
+                !tx.undone &&
+                tx.type !== 'undo' &&
+                ((splitDelta !== undefined && splitDelta < 0) ||
+                  (splitDelta === undefined && tx.fromId === playerId && tx.toId !== playerId));
+              const displayMagnitude =
+                splitDelta !== undefined && !tx.undone ? Math.abs(splitDelta) : tx.amount;
+              const formattedAmount = showAmount
+                ? formatCurrency(displayMagnitude, currencySymbol, currencyLocale)
+                : null;
+              const signedAmount = formattedAmount
+                ? isIncomingForMe
+                  ? `+${formattedAmount}`
+                  : isOutgoingForMe
+                    ? `-${formattedAmount}`
+                    : formattedAmount
+                : null;
+              const actorPlayer =
+                players[tx.fromId] ?? players[tx.toId] ?? players[tx.actorId];
+              const rowStyle = actorPlayer?.color
+                ? getPlayerColorStyle(actorPlayer.color)
+                : undefined;
 
-            return (
-              <li
-                key={tx.id}
-                style={rowStyle}
-                className={[
-                  'history-row',
-                  tx.undone ? 'history-row--undone' : '',
-                  rowStyle ? 'history-row--colored' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-              >
-                {renderTransactionIcon(tx, playerId)}
+              const showEdit = canManageHistory && isTransactionEditable(tx);
+              const showDelete = canManageHistory && isTransactionDeletable(tx);
+              const isEditingThis = editingTxId === tx.id && editForm !== null;
+              const isDeletingThis = deletingTxId === tx.id;
+              const rowError = actionError && actionError.txId === tx.id ? actionError.message : null;
+              const canEditFrom = tx.type === 'transfer' || tx.type === 'jail';
+              const canEditTo =
+                tx.type === 'transfer' || tx.type === 'bank_pay' || tx.type === 'pass_start';
 
-                <div className="history-body">
-                  <span className={tx.undone ? 'history-title history-title--undone' : 'history-title'}>
-                    {title}
-                  </span>
-                  <div className="history-meta">
-                    <time className="tabular-nums">{formatShortTime(tx.createdAt)}</time>
-                    {detail && <span className="history-note">· {detail}</span>}
-                    {tx.undone && <span className="pill">Undone</span>}
+              return (
+                <li
+                  key={tx.id}
+                  style={rowStyle}
+                  className={[
+                    'history-row',
+                    tx.undone ? 'history-row--undone' : '',
+                    rowStyle ? 'history-row--colored' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  <div className="history-row-main">
+                    {renderTransactionIcon(tx, playerId)}
+
+                    <div className="history-body">
+                      <span
+                        className={tx.undone ? 'history-title history-title--undone' : 'history-title'}
+                      >
+                        {title}
+                      </span>
+                      <div className="history-meta">
+                        <time className="tabular-nums">{formatShortTime(tx.createdAt)}</time>
+                        {detail && <span className="history-note">· {detail}</span>}
+                        {tx.undone && <span className="pill">Undone</span>}
+                      </div>
+                    </div>
+
+                    {(signedAmount || showEdit || showDelete) && (
+                      <div className="history-aside">
+                        {signedAmount && (
+                          <span
+                            className={[
+                              'history-amount',
+                              'tabular-nums',
+                              tx.undone
+                                ? 'history-amount--undone'
+                                : isIncomingForMe
+                                  ? 'history-amount--in'
+                                  : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' ')}
+                          >
+                            {signedAmount}
+                          </span>
+                        )}
+                        {(showEdit || showDelete) && (
+                          <div className="history-actions">
+                            {showEdit && (
+                              <button
+                                type="button"
+                                className="history-action-btn"
+                                aria-label={`Edit transaction ${title}`}
+                                title="Edit"
+                                disabled={actionBusy}
+                                onClick={() =>
+                                  isEditingThis ? closeRowPanels() : openEditRow(tx)
+                                }
+                              >
+                                <Pencil size={14} aria-hidden="true" />
+                              </button>
+                            )}
+                            {showDelete && (
+                              <button
+                                type="button"
+                                className="history-action-btn history-action-btn--danger"
+                                aria-label={`Delete transaction ${title}`}
+                                title="Delete"
+                                disabled={actionBusy}
+                                onClick={() => {
+                                  setActionError(null);
+                                  setEditingTxId(null);
+                                  setEditForm(null);
+                                  setDeletingTxId((prev) => (prev === tx.id ? null : tx.id));
+                                }}
+                              >
+                                <Trash2 size={14} aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                </div>
 
-                {signedAmount && (
-                  <div className="history-aside">
-                    <span
-                      className={[
-                        'history-amount',
-                        'tabular-nums',
-                        tx.undone
-                          ? 'history-amount--undone'
-                          : isIncomingForMe
-                            ? 'history-amount--in'
-                            : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
+                  {isEditingThis && editForm && (
+                    <form
+                      className="history-inline-editor"
+                      aria-label="Edit transaction"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void handleSaveEdit(tx);
+                      }}
                     >
-                      {signedAmount}
-                    </span>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                      <div className="history-edit-grid">
+                        {canEditFrom && (
+                          <div className="field">
+                            <label className="field-label" htmlFor={`edit-from-${tx.id}`}>
+                              From
+                            </label>
+                            <select
+                              id={`edit-from-${tx.id}`}
+                              className="select"
+                              value={editForm.fromId}
+                              disabled={actionBusy}
+                              onChange={(event) => {
+                                setActionError(null);
+                                setEditForm({ ...editForm, fromId: event.target.value });
+                              }}
+                            >
+                              {activePlayers.map((player) => (
+                                <option key={player.id} value={player.id}>
+                                  {player.id === playerId ? `${player.name} (You)` : player.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        {canEditTo && (
+                          <div className="field">
+                            <label className="field-label" htmlFor={`edit-to-${tx.id}`}>
+                              To
+                            </label>
+                            <select
+                              id={`edit-to-${tx.id}`}
+                              className="select"
+                              value={editForm.toId}
+                              disabled={actionBusy}
+                              onChange={(event) => {
+                                setActionError(null);
+                                setEditForm({ ...editForm, toId: event.target.value });
+                              }}
+                            >
+                              {tx.type === 'transfer' && <option value="BANK">Bank</option>}
+                              {activePlayers.map((player) => (
+                                <option key={player.id} value={player.id}>
+                                  {player.id === playerId ? `${player.name} (You)` : player.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        <div className="field">
+                          <label className="field-label" htmlFor={`edit-amount-${tx.id}`}>
+                            Amount
+                          </label>
+                          <input
+                            id={`edit-amount-${tx.id}`}
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            step={1}
+                            className="input tabular-nums"
+                            value={editForm.amount}
+                            disabled={actionBusy}
+                            onChange={(event) => {
+                              setActionError(null);
+                              setEditForm({ ...editForm, amount: event.target.value });
+                            }}
+                          />
+                        </div>
+
+                        <div className="field">
+                          <label className="field-label" htmlFor={`edit-note-${tx.id}`}>
+                            Note
+                          </label>
+                          <input
+                            id={`edit-note-${tx.id}`}
+                            type="text"
+                            maxLength={60}
+                            className="input"
+                            placeholder="Optional note"
+                            value={editForm.note}
+                            disabled={actionBusy}
+                            onChange={(event) => {
+                              setActionError(null);
+                              setEditForm({ ...editForm, note: event.target.value });
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {rowError && (
+                        <div className="ledger-inline-alert" role="alert">
+                          <AlertTriangle size={16} aria-hidden="true" />
+                          <span>{rowError}</span>
+                        </div>
+                      )}
+
+                      <div className="row-wrap">
+                        <button
+                          type="submit"
+                          className="btn btn-primary btn-compact"
+                          disabled={actionBusy}
+                        >
+                          {actionBusy ? 'Saving...' : 'Save'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-compact"
+                          disabled={actionBusy}
+                          onClick={closeRowPanels}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {isDeletingThis && (
+                    <div className="history-inline-editor" role="region" aria-label="Confirm delete transaction">
+                      <p className="text-sm">
+                        Delete this move and reverse its effect on balances?
+                      </p>
+                      {rowError && (
+                        <div className="ledger-inline-alert" role="alert">
+                          <AlertTriangle size={16} aria-hidden="true" />
+                          <span>{rowError}</span>
+                        </div>
+                      )}
+                      <div className="row-wrap">
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-compact"
+                          disabled={actionBusy}
+                          onClick={() => handleConfirmDelete(tx.id)}
+                        >
+                          {actionBusy ? 'Deleting...' : 'Confirm Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-compact"
+                          disabled={actionBusy}
+                          onClick={closeRowPanels}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
     </div>
   );
